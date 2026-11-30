@@ -33,6 +33,7 @@ bench = [
     "parsel>=1.10",
     "selectolax>=1.0",
     "beautifulsoup4>=4.12",
+    "lxml>=5",
 ]
 test = [
     "pytest>=8",

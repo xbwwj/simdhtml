@@ -86,7 +86,7 @@ const ENGINES: [Engine; 7] = [
     },
     Engine {
         id: "python-beautifulsoup4",
-        label: "beautifulsoup4",
+        label: "bs4 (lxml)",
         lang: "Python",
         python: true,
     },

@@ -6,8 +6,8 @@
 //!
 //! Criterion owns the measurement; the Python libraries are called through
 //! PyO3.  The engines are the ones a Scrapy user would compare against:
-//! parsel (lxml behind it), selectolax (Lexbor) and beautifulsoup4 (stdlib
-//! `html.parser` + soupsieve).  Rust `simdsel` is measured by
+//! parsel (lxml behind it), selectolax (Lexbor) and beautifulsoup4 (lxml +
+//! soupsieve).  Rust `simdsel` is measured by
 //! the other bench targets; this file is only the Python side.
 //!
 //! `cargo xtask bench` provisions the bench virtualenv (`uv sync --group
@@ -56,12 +56,12 @@ impl PyEngine {
                 .import("selectolax.lexbor")?
                 .getattr("LexborHTMLParser")?
                 .call1((html,)),
-            // `html.parser` is bs4's own tree builder; the lxml backend would
-            // just measure lxml again.
+            // Measure bs4 on its fastest tree builder; parsel still isolates
+            // lxml's CSS cost from bs4's Python object overhead.
             PyEngine::BeautifulSoup => py
                 .import("bs4")?
                 .getattr("BeautifulSoup")?
-                .call1((html, "html.parser")),
+                .call1((html, "lxml")),
         }
     }
 
