@@ -24,18 +24,24 @@ enum Task {
         #[arg(long)]
         clear: bool,
     },
-    /// Run criterion benchmarks.
+    /// Run the corpus benchmarks.
     Bench {
-        /// Sampled iteration profile, no plots.
+        /// Small sample, one pass, no external or Python engines.
         #[arg(long, conflicts_with = "compare")]
         quick: bool,
-        /// Scoreboard sample: extract + python_compare.
+        /// Scoreboard run: extraction, parse comparison and the Python engines.
         #[arg(long)]
         compare: bool,
+        /// Repetitions of the corpus pass (default: 3, or 1 with --quick).
+        #[arg(long)]
+        repetitions: Option<usize>,
+        /// Documents per run (default: all prepared documents).
+        #[arg(long)]
+        docs: Option<usize>,
         /// Benchmark names to run instead of the profile default.
         targets: Vec<String>,
     },
-    /// Draw the performance figures from target/criterion.
+    /// Draw the performance figures from target/bench.
     Plot {
         /// Skip engines without a criterion result instead of failing.
         #[arg(long)]
@@ -55,8 +61,10 @@ fn main() -> Result<()> {
         Task::Bench {
             quick,
             compare,
+            repetitions,
+            docs,
             targets,
-        } => bench::run(quick, compare, &targets),
+        } => bench::run(quick, compare, repetitions, docs, &targets),
         Task::Plot { allow_missing } => plot::run(allow_missing),
         Task::Compat { parsel } => {
             if !parsel {
@@ -81,15 +89,15 @@ pub fn root() -> PathBuf {
         .to_path_buf()
 }
 
-/// Criterion's result directory, resolved the same way criterion does.
-pub fn criterion_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CRITERION_HOME") {
+/// Benchmark result directory (`target/bench` unless overridden).
+pub fn bench_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("BENCH_DIR") {
         return PathBuf::from(dir);
     }
     if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
-        return PathBuf::from(dir).join("criterion");
+        return PathBuf::from(dir).join("bench");
     }
-    root().join("target/criterion")
+    root().join("target/bench")
 }
 
 pub fn exec(command: &mut Command) -> Result<()> {

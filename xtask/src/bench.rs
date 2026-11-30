@@ -1,26 +1,32 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 
-use crate::{criterion_dir, exec, meta, root};
+use crate::{bench_dir, exec, meta, root};
 
-const ALL: [&str; 7] = [
+const ALL: [&str; 6] = [
     "markup",
     "parse",
     "classify",
     "select",
     "parse_compare",
     "extract",
-    "python_compare",
 ];
-const QUICK: [&str; 4] = ["markup", "parse", "select", "extract"];
-const COMPARE: [&str; 2] = ["extract", "python_compare"];
+const QUICK: [&str; 3] = ["markup", "parse", "select"];
+const COMPARE: [&str; 3] = ["extract", "parse_compare", "python"];
 
-pub fn run(quick: bool, compare: bool, targets: &[String]) -> Result<()> {
+pub fn run(
+    quick: bool,
+    compare: bool,
+    repetitions: Option<usize>,
+    docs: Option<usize>,
+    targets: &[String],
+) -> Result<()> {
     let root = root();
-    meta::write(&criterion_dir().join("env.json")).context("record benchmark environment")?;
+    fs::create_dir_all(bench_dir())?;
+    meta::write(&bench_dir().join("env.json"))?;
     let names: Vec<&str> = if !targets.is_empty() {
         targets.iter().map(String::as_str).collect()
     } else if compare {
@@ -32,59 +38,53 @@ pub fn run(quick: bool, compare: bool, targets: &[String]) -> Result<()> {
     };
 
     for name in names {
-        let mut features = Vec::new();
-        match name {
-            "parse_compare" | "extract" => features.push("external"),
-            "python_compare" => features.push("python"),
-            _ => {}
+        if name == "python" {
+            python(&root, quick, repetitions, docs)?;
+            continue;
         }
-        if quick || compare {
-            features.push("quick");
-        }
-
         let mut command = Command::new("cargo");
         command
-            .args(["bench", "-p", "simdhtml-bench", "--bench", name])
+            .args(["run", "--release", "-p", "simdhtml-bench", "--bin", name])
             .current_dir(&root);
-        if !features.is_empty() {
-            command.arg("--features").arg(features.join(","));
+        if matches!(name, "parse_compare" | "extract") {
+            command.args(["--features", "external"]);
         }
         command.arg("--");
         if quick {
-            command.args(["--quick", "--noplot"]);
+            command.arg("--quick");
         }
-        if name == "python_compare" {
-            python_env(&root, &mut command)?;
+        if let Some(repetitions) = repetitions {
+            command.args(["--repetitions", &repetitions.to_string()]);
+        }
+        if let Some(docs) = docs {
+            command.args(["--docs", &docs.to_string()]);
         }
         exec(&mut command)?;
     }
     Ok(())
 }
 
-fn python_env(root: &Path, command: &mut Command) -> Result<()> {
-    if !root.join(".venv").is_dir() {
-        exec(
-            Command::new("uv")
-                .args(["sync", "--frozen", "--group", "bench"])
-                .current_dir(root),
-        )?;
+fn python(root: &Path, quick: bool, repetitions: Option<usize>, docs: Option<usize>) -> Result<()> {
+    let mut command = Command::new("uv");
+    command
+        .args([
+            "run",
+            "--frozen",
+            "--group",
+            "bench",
+            "python",
+            "bench/python/compare.py",
+        ])
+        .current_dir(root);
+    command.env("BENCH_DIR", crate::bench_dir());
+    if quick {
+        command.arg("--quick");
     }
-    let python = root.join(".venv/bin/python");
-    if !python.exists() {
-        bail!("{} missing; run `uv sync --group bench`", python.display());
+    if let Some(repetitions) = repetitions {
+        command.args(["--repetitions", &repetitions.to_string()]);
     }
-    let site = site_packages(&root.join(".venv"))?;
-    command.env("PYO3_PYTHON", &python).env("PYTHONPATH", site);
-    Ok(())
-}
-
-fn site_packages(venv: &Path) -> Result<PathBuf> {
-    let lib = venv.join("lib");
-    for entry in fs::read_dir(&lib).with_context(|| format!("read {}", lib.display()))? {
-        let path = entry?.path().join("site-packages");
-        if path.is_dir() {
-            return Ok(path);
-        }
+    if let Some(docs) = docs {
+        command.args(["--docs", &docs.to_string()]);
     }
-    bail!("no site-packages under {}", lib.display())
+    exec(&mut command)
 }

@@ -11,5 +11,7 @@ quick = []
 
 [dependencies]
 httparse = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 sha1_smol = { workspace = true }
 warc = { workspace = true }

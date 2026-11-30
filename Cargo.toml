@@ -21,7 +21,6 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 bitflags = "2"
-criterion = "0.8"
 dom_query = "0.29"
 encoding_rs = "0.8.44"
 entities = "1"
@@ -31,7 +30,6 @@ markup5ever_rcdom = "0.39"
 memchr = "2"
 proptest = "1"
 pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
-pyo3-embed = { package = "pyo3", version = "0.30", features = ["auto-initialize"] }
 rustc-hash = "2"
 scraper = { version = "0.27", default-features = false }
 serde = "1"

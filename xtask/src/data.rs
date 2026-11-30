@@ -9,7 +9,8 @@ pub fn run(clear: bool) -> Result<()> {
     // Submodules first: the SWDE archives and the WPT data live there.
     step("submodules", simdhtml_data::fetch::submodules())?;
     step("warc", simdhtml_data::fetch::warc())?;
-    step("swde", simdhtml_data::fetch::swde())
+    step("swde", simdhtml_data::fetch::swde())?;
+    step("prepare", simdhtml_data::fetch::prepare())
 }
 
 fn step(name: &str, result: Result<(), String>) -> Result<()> {

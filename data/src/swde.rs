@@ -1,10 +1,10 @@
-// SWDE is read from the bounded working set written by `cargo xtask data`.
-// The directory path carries the vertical and site; there is no index file.
+// SWDE is read from the working set written by `cargo xtask data`. The
+// directory path carries the vertical and site; there is no manifest.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::{Corpus, Dataset, Doc, SamplePolicy, parse_selectors, paths};
+use crate::{Corpus, Doc, SamplePolicy, hash, parse_selectors, paths, select};
 
 const VERTICALS: [&str; 8] = [
     "auto",
@@ -39,29 +39,36 @@ pub fn load(policy: &SamplePolicy) -> Result<Corpus, String> {
             root.display()
         ));
     }
-    let selected = sample(&entries, policy);
-    let selectors = paths::selectors_dir();
-    let mut selector_cache: HashMap<String, Vec<String>> = HashMap::new();
-    let mut docs = Vec::with_capacity(selected.len());
+    let sizes: Vec<usize> = entries.iter().map(|entry| entry.size).collect();
+    let hashes: Vec<u64> = entries
+        .iter()
+        .map(|entry| hash(&entry.path.to_string_lossy()))
+        .collect();
+    let selected = select(&hashes, &sizes, policy);
 
-    for i in selected {
-        let entry = &entries[i];
-        let bytes = std::fs::read(root.join(&entry.path))
-            .map_err(|err| format!("{}: {err}", entry.path.display()))?;
+    let selectors = paths::selectors_dir();
+    let mut cache: HashMap<String, Vec<String>> = HashMap::new();
+    let mut docs = Vec::with_capacity(selected.len());
+    for index in selected {
+        let entry = &entries[index];
         docs.push(Doc {
-            id: entry.path.display().to_string(),
+            id: entry.path.to_string_lossy().into_owned(),
+            path: root.join(&entry.path),
             bucket: entry.vertical.to_string(),
-            vertical: Some(entry.vertical.to_string()),
-            site: Some(entry.site.clone()),
-            queries: doc_selectors(&mut selector_cache, &selectors, &entry.site),
-            bytes,
+            host: Some(entry.site.clone()),
+            url: None,
+            queries: doc_selectors(&mut cache, &selectors, &entry.site),
+            len: entry.size,
         });
     }
 
+    let docs_total = entries.len();
+    let bytes_total: u64 = entries.iter().map(|entry| entry.size as u64).sum();
     Ok(Corpus {
-        name: Dataset::Swde.label().to_string(),
+        name: "swde".to_string(),
         docs,
         query_sets: Vec::new(),
+        fingerprint: format!("swde: {docs_total} docs, {bytes_total} bytes"),
     })
 }
 
@@ -104,61 +111,6 @@ fn read_tree(root: &Path, max_doc_bytes: usize) -> Result<Vec<Entry>, String> {
     }
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
-}
-
-fn sample(entries: &[Entry], policy: &SamplePolicy) -> Vec<usize> {
-    if policy.all {
-        return (0..entries.len()).collect();
-    }
-    let quota = policy.quota(VERTICALS.len());
-    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); VERTICALS.len()];
-    for (i, entry) in entries.iter().enumerate() {
-        let Some(slot) = VERTICALS.iter().position(|v| *v == entry.vertical) else {
-            continue;
-        };
-        groups[slot].push(i);
-    }
-
-    let lists: Vec<Vec<usize>> = groups
-        .iter()
-        .map(|group| {
-            if group.is_empty() {
-                return Vec::new();
-            }
-            let stride = group.len().div_ceil(quota.docs).max(1);
-            group.iter().copied().step_by(stride).collect()
-        })
-        .collect();
-
-    let mut out = Vec::new();
-    let mut cursor = vec![0usize; lists.len()];
-    let mut taken = vec![0usize; lists.len()];
-    let mut bytes = vec![0usize; lists.len()];
-    loop {
-        let mut advanced = false;
-        for (slot, list) in lists.iter().enumerate() {
-            if taken[slot] >= quota.docs {
-                continue;
-            }
-            let Some(&index) = list.get(cursor[slot]) else {
-                continue;
-            };
-            cursor[slot] += 1;
-            advanced = true;
-            let size = entries[index].size;
-            if bytes[slot].saturating_add(size) > quota.bytes && taken[slot] > 0 {
-                taken[slot] = quota.docs;
-                continue;
-            }
-            bytes[slot] += size;
-            taken[slot] += 1;
-            out.push(index);
-        }
-        if !advanced {
-            break;
-        }
-    }
-    out
 }
 
 fn doc_selectors(

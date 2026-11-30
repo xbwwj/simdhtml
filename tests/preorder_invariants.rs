@@ -24,6 +24,7 @@ fn policy() -> SamplePolicy {
     SamplePolicy {
         limit: 500,
         bytes: 256 * 1024 * 1024,
+        all: false,
         ..SamplePolicy::default()
     }
 }
@@ -94,11 +95,16 @@ fn corpus_preorder_invariants() {
     let parse_start = std::time::Instant::now();
 
     let mut parsed = 0usize;
-    for source in &corpus.docs {
-        let bytes = &source.bytes;
-        if bytes.len() > 1 << 20 {
+    let mut bytes = Vec::new();
+    for index in 0..corpus.len() {
+        let source = &corpus.docs[index];
+        if source.len > 1 << 20 {
             continue;
         }
+        corpus
+            .read_into(index, &mut bytes)
+            .unwrap_or_else(|err| panic!("{err}"));
+        let bytes = &bytes;
         let path = std::path::Path::new(&source.id);
         for repair in [RepairMode::Spec, RepairMode::None] {
             if let Ok(doc) = Document::parse_with(

@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
-use crate::{criterion_dir, meta, root};
+use crate::{bench_dir, meta, root};
 
 const W: f64 = 1900.0;
 const H: f64 = 980.0;
@@ -37,10 +37,22 @@ const CELL_BAR_H: f64 = 19.0;
 const CELL_HEADER: f64 = 40.0;
 const CELL_FOOTER: f64 = 46.0;
 
+const BUCKETS: [&str; 6] = [
+    "<8KiB",
+    "8-32KiB",
+    "32-128KiB",
+    "128-512KiB",
+    "512KiB-2MiB",
+    ">2MiB",
+];
+
+/// Shown when an engine judged too slow ran on a sample instead of everything.
+const SAMPLE_NOTE: &str = "* bs4 is too slow, so we measure it on a uniform sample instead. All other engines run the full corpus.";
+
 const FONT: &str = "Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif";
 
 struct Engine {
-    /// Criterion benchmark id inside the group.
+    /// Key in the benchmark JSON.
     id: &'static str,
     label: &'static str,
     lang: &'static str,
@@ -49,13 +61,13 @@ struct Engine {
 
 const ENGINES: [Engine; 7] = [
     Engine {
-        id: "simdhtml-None",
+        id: "simdsel",
         label: "simdsel",
         lang: "Rust",
         python: false,
     },
     Engine {
-        id: "simdhtml-Spec",
+        id: "simdsel-spec",
         label: "simdsel (spec)",
         lang: "Rust",
         python: false,
@@ -85,20 +97,12 @@ const ENGINES: [Engine; 7] = [
         python: true,
     },
     Engine {
-        id: "python-beautifulsoup4",
-        label: "bs4 (lxml)",
+        id: "python-bs4",
+        label: "bs4 (lxml) *",
         lang: "Python",
         python: true,
     },
 ];
-
-#[derive(Clone, Copy)]
-enum Metric {
-    /// Bytes per second, drawn in GB/s.
-    Bytes,
-    /// Documents per second.
-    Pages,
-}
 
 enum Layout {
     /// One group of engines over the whole corpus.
@@ -118,7 +122,6 @@ struct ChartSpec {
     title: &'static str,
     subtitle: &'static str,
     axis: &'static str,
-    metric: Metric,
     layout: Layout,
 }
 
@@ -126,20 +129,18 @@ const CHARTS: [ChartSpec; 3] = [
     ChartSpec {
         out: "cc",
         title: "Main Content & Link Extraction",
-        subtitle: "Common Crawl dataset stratified (CC-MAIN-2026-43, October 2026)",
-        axis: "Extraction speed (GB/s per core, higher is better)",
-        metric: Metric::Bytes,
+        subtitle: "Common Crawl (CC-MAIN-2026-43, October 2026)",
+        axis: "Extraction speed (pages/s per core, higher is better)",
         layout: Layout::Whole {
             rust: "extract/commoncrawl",
-            python: "python/commoncrawl/common",
+            python: "python/commoncrawl",
         },
     },
     ChartSpec {
         out: "cc-size",
         title: "Main Content & Link Extraction",
-        subtitle: "Common Crawl dataset grouped by document size (CC-MAIN-2026-43, October 2026)",
+        subtitle: "Common Crawl grouped by document size (CC-MAIN-2026-43, October 2026)",
         axis: "Extraction speed (pages/s per core, higher is better)",
-        metric: Metric::Pages,
         layout: Layout::Buckets {
             rust_prefix: "extract/commoncrawl",
             python_prefix: "python/commoncrawl",
@@ -149,19 +150,21 @@ const CHARTS: [ChartSpec; 3] = [
         out: "swde",
         title: "Structured Data Extraction",
         subtitle: "SWDE dataset, tag heavy documents",
-        axis: "Extraction speed (GB/s per core, higher is better)",
-        metric: Metric::Bytes,
+        axis: "Extraction speed (pages/s per core, higher is better)",
         layout: Layout::Whole {
             rust: "extract/swde",
-            python: "python/swde/per-site",
+            python: "python/swde",
         },
     },
 ];
 
+struct Group {
+    engines: BTreeMap<String, f64>,
+    sampled: bool,
+}
+
 struct Section {
     bucket: Option<String>,
-    docs: f64,
-    bytes: f64,
     rust_group: String,
     python_group: String,
 }
@@ -170,18 +173,16 @@ struct Row {
     label: &'static str,
     lang: &'static str,
     value: f64,
-    pages: f64,
     accent: bool,
 }
 
 struct Results {
-    times: BTreeMap<String, f64>,
-    inputs: Value,
+    groups: BTreeMap<String, Group>,
     env: Value,
 }
 
 pub fn run(allow_missing: bool) -> Result<()> {
-    let dir = criterion_dir();
+    let dir = bench_dir();
     let results = Results::load(&dir)?;
     let out = root().join("figures");
     fs::create_dir_all(&out)?;
@@ -189,11 +190,15 @@ pub fn run(allow_missing: bool) -> Result<()> {
         let sections = sections(spec, &results)?;
         let rows: Vec<Vec<Row>> = sections
             .iter()
-            .map(|section| rows(section, &results, spec.metric, allow_missing))
+            .map(|section| rows(section, &results, allow_missing))
             .collect::<Result<_>>()?;
+        let sampleds: Vec<bool> = sections
+            .iter()
+            .map(|section| sampled(section, &results))
+            .collect();
         let svg = match &spec.layout {
-            Layout::Whole { .. } => whole_chart(spec, &rows[0], &results.env),
-            Layout::Buckets { .. } => bucket_chart(spec, &sections, &rows, &results.env),
+            Layout::Whole { .. } => whole_chart(spec, &rows[0], sampleds[0], &results.env),
+            Layout::Buckets { .. } => bucket_chart(spec, &sections, &rows, &sampleds, &results.env),
         };
         let path = out.join(format!("{}.svg", spec.out));
         fs::write(&path, svg).with_context(|| format!("write {}", path.display()))?;
@@ -204,68 +209,57 @@ pub fn run(allow_missing: bool) -> Result<()> {
 
 impl Results {
     fn load(dir: &Path) -> Result<Self> {
-        let mut times = BTreeMap::new();
-        scan(dir, &mut times)?;
-        if times.is_empty() {
+        let mut groups = BTreeMap::new();
+        let entries = fs::read_dir(dir)
+            .with_context(|| format!("{}; run `cargo xtask bench --compare`", dir.display()))?;
+        for entry in entries {
+            let path = entry?.path();
+            if path.extension().is_none_or(|ext| ext != "json") || path.ends_with("env.json") {
+                continue;
+            }
+            let Some(value) = read_json(&path) else {
+                continue;
+            };
+            let Some(group) = value.get("group").and_then(Value::as_str) else {
+                continue;
+            };
+            let corpus = &value["corpus"];
+            let mut engines = BTreeMap::new();
+            if let Some(map) = value["engines"].as_object() {
+                for (name, engine) in map {
+                    if let Some(rate) = engine.get("doc_per_s").and_then(Value::as_f64) {
+                        engines.insert(name.clone(), rate);
+                    }
+                }
+            }
+            let docs = corpus.get("docs").and_then(Value::as_f64).unwrap_or(0.0);
+            let sampled = value["engines"].as_object().is_some_and(|map| {
+                map.values()
+                    .any(|engine| engine.get("of_docs").and_then(Value::as_f64) != Some(docs))
+            });
+            groups.insert(group.to_string(), Group { engines, sampled });
+        }
+        if groups.is_empty() {
             bail!(
-                "no criterion results under {}; run `cargo xtask bench --compare`",
+                "no benchmark results under {}; run `cargo xtask bench --compare`",
                 dir.display()
             );
         }
         Ok(Self {
-            times,
-            inputs: read_json(&dir.join("corpora.json")).unwrap_or(Value::Null),
+            groups,
             env: meta::load(&dir.join("env.json")),
         })
     }
-
-    fn input(&self, group: &str) -> Result<&Value> {
-        self.inputs.get(group).with_context(|| {
-            format!("no recorded input for `{group}`; re-run `cargo xtask bench --compare`")
-        })
-    }
-}
-
-/// Every result criterion wrote, keyed by its full benchmark id.
-fn scan(dir: &Path, times: &mut BTreeMap<String, f64>) -> Result<()> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(());
-    };
-    for entry in entries {
-        let path = entry?.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let new = path.join("new");
-        if !new.is_dir() {
-            scan(&path, times)?;
-            continue;
-        }
-        let (Some(estimates), Some(benchmark)) = (
-            read_json(&new.join("estimates.json")),
-            read_json(&new.join("benchmark.json")),
-        ) else {
-            continue;
-        };
-        let id = benchmark.get("full_id").and_then(Value::as_str);
-        let median = estimates
-            .pointer("/median/point_estimate")
-            .and_then(Value::as_f64);
-        if let (Some(id), Some(median)) = (id, median) {
-            times.insert(id.to_string(), median / 1e9);
-        }
-    }
-    Ok(())
 }
 
 fn sections(spec: &ChartSpec, results: &Results) -> Result<Vec<Section>> {
     match &spec.layout {
         Layout::Whole { rust, python } => {
-            let input = results.input(rust)?;
+            if !results.groups.contains_key(*rust) && !results.groups.contains_key(*python) {
+                bail!("no benchmark result for `{rust}` or `{python}`");
+            }
             Ok(vec![Section {
                 bucket: None,
-                docs: number(input, "docs")?,
-                bytes: number(input, "bytes")?,
                 rust_group: (*rust).to_string(),
                 python_group: (*python).to_string(),
             }])
@@ -274,73 +268,59 @@ fn sections(spec: &ChartSpec, results: &Results) -> Result<Vec<Section>> {
             rust_prefix,
             python_prefix,
         } => {
-            let Some(entries) = results.inputs.as_object() else {
-                bail!("{}/{rust_prefix} missing from corpora.json", rust_prefix);
-            };
             let prefix = format!("{rust_prefix}/");
-            let mut buckets: Vec<(u64, &str, &Value)> = Vec::new();
-            for (group, input) in entries {
-                if !group.starts_with(&prefix) || !input["bucket"].is_string() {
-                    continue;
-                }
-                let index = input["bucket_index"].as_u64().unwrap_or(u64::MAX);
-                buckets.push((index, group.as_str(), input));
-            }
-            buckets.sort_by_key(|(index, _, _)| *index);
-            if buckets.is_empty() {
-                bail!(
-                    "no size buckets recorded for `{rust_prefix}/`; run `cargo xtask bench --compare`"
-                );
-            }
-            buckets
-                .into_iter()
-                .map(|(_, group, input)| {
-                    let bucket = string(input, "bucket");
-                    Ok(Section {
-                        bucket: Some(bucket.clone()),
-                        docs: number(input, "docs")?,
-                        bytes: number(input, "bytes")?,
-                        rust_group: group.to_string(),
-                        python_group: format!("{python_prefix}/{bucket}"),
-                    })
+            let buckets: Vec<(String, String)> = BUCKETS
+                .iter()
+                .filter(|bucket| results.groups.contains_key(&format!("{prefix}{bucket}")))
+                .map(|bucket| {
+                    (
+                        format!("{prefix}{bucket}"),
+                        format!("{python_prefix}/{bucket}"),
+                    )
                 })
-                .collect()
+                .collect();
+            if buckets.is_empty() {
+                bail!("no size buckets recorded for `{rust_prefix}/`; re-run the benchmark");
+            }
+            Ok(buckets
+                .into_iter()
+                .map(|(rust_group, python_group)| Section {
+                    bucket: rust_group.strip_prefix(&prefix).map(str::to_string),
+                    rust_group,
+                    python_group,
+                })
+                .collect())
         }
     }
 }
 
-fn rows(
-    section: &Section,
-    results: &Results,
-    metric: Metric,
-    allow_missing: bool,
-) -> Result<Vec<Row>> {
+fn rows(section: &Section, results: &Results, allow_missing: bool) -> Result<Vec<Row>> {
     let mut rows = Vec::new();
     let mut missing = Vec::new();
     for engine in &ENGINES {
-        let group = if engine.python {
+        let group_name = if engine.python {
             &section.python_group
         } else {
             &section.rust_group
         };
-        let id = format!("{group}/{}", engine.id);
-        match results.times.get(&id) {
-            Some(seconds) if *seconds > 0.0 => rows.push(Row {
+        let rate = results
+            .groups
+            .get(group_name)
+            .and_then(|group| group.engines.get(engine.id))
+            .copied();
+        match rate {
+            Some(value) if value > 0.0 => rows.push(Row {
                 label: engine.label,
                 lang: engine.lang,
-                value: match metric {
-                    Metric::Bytes => section.bytes / seconds / 1e9,
-                    Metric::Pages => section.docs / seconds,
-                },
-                pages: section.docs / seconds,
+                value,
                 accent: engine.label.starts_with("simdsel"),
             }),
-            _ => missing.push(id),
+            _ => missing.push(format!("{group_name}/{}", engine.id)),
         }
     }
     if !missing.is_empty() && !allow_missing {
         bail!(
-            "no criterion result for {} benchmark(s):\n  {}\nrun `cargo xtask bench --compare` or pass --allow-missing",
+            "no benchmark result for {} engine(s):\n  {}\nrun the benchmark again or pass --allow-missing",
             missing.len(),
             missing.join("\n  ")
         );
@@ -349,9 +329,19 @@ fn rows(
     Ok(rows)
 }
 
-fn whole_chart(spec: &ChartSpec, rows: &[Row], env: &Value) -> String {
+fn sampled(section: &Section, results: &Results) -> bool {
+    [&section.rust_group, &section.python_group]
+        .iter()
+        .filter_map(|name| results.groups.get(*name))
+        .any(|group| group.sampled)
+}
+
+fn whole_chart(spec: &ChartSpec, rows: &[Row], sampled: bool, env: &Value) -> String {
     let (top, ticks) = nice_axis(rows[0].value);
-    let height = H.max(ROW_TOP + rows.len() as f64 * ROW_PITCH + 130.0);
+    let mut height = H.max(ROW_TOP + rows.len() as f64 * ROW_PITCH + 130.0);
+    if sampled {
+        height += 40.0;
+    }
     let axis_y = ROW_TOP + rows.len() as f64 * ROW_PITCH - (ROW_PITCH - BAR_H) / 2.0 + 8.0;
 
     let mut out = frame(spec, &meta::line(env), height);
@@ -371,7 +361,7 @@ fn whole_chart(spec: &ChartSpec, rows: &[Row], env: &Value) -> String {
         out.push(text(
             x,
             axis_y + 36.0,
-            &fmt_tick(*tick),
+            &fmt_axis_tick(*tick),
             21.0,
             FG_DIM,
             400,
@@ -387,24 +377,22 @@ fn whole_chart(spec: &ChartSpec, rows: &[Row], env: &Value) -> String {
             cy - BAR_H / 2.0,
             if row.accent { BAR_ACCENT } else { BAR }
         ));
-        out.push(text(LABEL_X, cy - 6.0, row.label, 30.0, FG, 400, "end"));
-        out.push(text(LABEL_X, cy + 25.0, row.lang, 20.0, FG_DIM, 400, "end"));
-        let label_x = PLOT_LEFT + width + 20.0;
-        let value = value_label(spec.metric, row);
-        if row.accent {
-            out.push(text(label_x, cy - 4.0, &value, 25.0, FG, 400, "start"));
-            out.push(text(
-                label_x,
-                cy + 22.0,
-                &fmt_pages(row.pages),
-                20.0,
-                FG_DIM,
-                400,
-                "start",
-            ));
+        let label = if row.label == "bs4 (lxml)" && sampled {
+            "bs4 (lxml) *"
         } else {
-            out.push(text(label_x, cy + 9.0, &value, 25.0, FG, 400, "start"));
-        }
+            row.label
+        };
+        out.push(text(LABEL_X, cy - 6.0, label, 30.0, FG, 400, "end"));
+        out.push(text(LABEL_X, cy + 25.0, row.lang, 20.0, FG_DIM, 400, "end"));
+        out.push(text(
+            PLOT_LEFT + width + 20.0,
+            cy + 9.0,
+            &fmt_pages(row.value),
+            25.0,
+            FG,
+            400,
+            "start",
+        ));
     }
     out.push(text(
         PLOT_LEFT + PLOT_W / 2.0,
@@ -415,20 +403,40 @@ fn whole_chart(spec: &ChartSpec, rows: &[Row], env: &Value) -> String {
         400,
         "middle",
     ));
+    if sampled {
+        out.push(text(
+            PLOT_LEFT,
+            height - 30.0,
+            SAMPLE_NOTE,
+            19.0,
+            FG_DIM,
+            400,
+            "start",
+        ));
+    }
     out.push("</svg>".to_string());
     out.join("\n") + "\n"
 }
 
-fn bucket_chart(spec: &ChartSpec, sections: &[Section], rows: &[Vec<Row>], env: &Value) -> String {
+fn bucket_chart(
+    spec: &ChartSpec,
+    sections: &[Section],
+    rows: &[Vec<Row>],
+    sampleds: &[bool],
+    env: &Value,
+) -> String {
     let widest = rows.iter().map(Vec::len).max().unwrap_or(1);
     let per_col = sections.len().div_ceil(CELL_COLS).max(1);
     let cell_w = (W - 2.0 * CELL_MARGIN - CELL_GAP * (CELL_COLS as f64 - 1.0)) / CELL_COLS as f64;
     let cell_h = CELL_HEADER + widest as f64 * CELL_PITCH + CELL_FOOTER;
-    let height = CELL_TOP + per_col as f64 * cell_h + 110.0;
+    let mut height = CELL_TOP + per_col as f64 * cell_h + 110.0;
+    if sampleds.iter().any(|&sampled| sampled) {
+        height += 40.0;
+    }
 
     let mut out = frame(spec, &meta::line(env), height);
 
-    for (index, (section, rows)) in sections.iter().zip(rows).enumerate() {
+    for (index, ((section, rows), sampled)) in sections.iter().zip(rows).zip(sampleds).enumerate() {
         let col = index / per_col;
         let line_index = index % per_col;
         let x0 = CELL_MARGIN + col as f64 * (cell_w + CELL_GAP);
@@ -440,8 +448,8 @@ fn bucket_chart(spec: &ChartSpec, sections: &[Section], rows: &[Vec<Row>], env: 
         let bucket = section.bucket.as_deref().unwrap_or("all");
         out.push(text(x0, y0, bucket, 23.0, FG, 600, "start"));
 
-        // Each section gets its own linear scale, so the parsers stay
-        // comparable inside a size class.
+        // Each section has its own scale, so engines stay readable inside a
+        // size class.
         let maximum = rows.iter().map(|row| row.value).fold(0.0, f64::max);
         let (top, ticks) = nice_axis(maximum);
         for tick in &ticks {
@@ -473,10 +481,15 @@ fn bucket_chart(spec: &ChartSpec, sections: &[Section], rows: &[Vec<Row>], env: 
                 cy - CELL_BAR_H / 2.0,
                 if row.accent { BAR_ACCENT } else { BAR }
             ));
+            let label = if row.label == "bs4 (lxml)" && *sampled {
+                "bs4 (lxml) *"
+            } else {
+                row.label
+            };
             out.push(text(
                 x0 + CELL_LABEL_W - 12.0,
                 cy + 6.0,
-                row.label,
+                label,
                 16.0,
                 FG,
                 400,
@@ -503,6 +516,17 @@ fn bucket_chart(spec: &ChartSpec, sections: &[Section], rows: &[Vec<Row>], env: 
         400,
         "middle",
     ));
+    if sampleds.iter().any(|&sampled| sampled) {
+        out.push(text(
+            CELL_MARGIN,
+            height - 10.0,
+            SAMPLE_NOTE,
+            17.0,
+            FG_DIM,
+            400,
+            "start",
+        ));
+    }
     out.push("</svg>".to_string());
     out.join("\n") + "\n"
 }
@@ -528,13 +552,6 @@ fn frame(spec: &ChartSpec, meta_line: &str, height: f64) -> Vec<String> {
     ]
 }
 
-fn value_label(metric: Metric, row: &Row) -> String {
-    match metric {
-        Metric::Bytes => fmt_speed(row.value),
-        Metric::Pages => fmt_pages(row.value),
-    }
-}
-
 fn nice_axis(maximum: f64) -> (f64, Vec<f64>) {
     let mut steps = Vec::new();
     for k in -4..8 {
@@ -554,28 +571,12 @@ fn nice_axis(maximum: f64) -> (f64, Vec<f64>) {
     (step * 6.0, (0..7).map(|i| step * i as f64).collect())
 }
 
-fn places(value: f64) -> usize {
-    if value > 0.0 {
-        (1 - value.log10().floor() as i32).max(2) as usize
-    } else {
-        2
-    }
-}
-
 fn fmt_tick(value: f64) -> String {
     if value.fract() == 0.0 {
         format!("{value:.0}")
     } else {
         let s = format!("{value:.2}");
         s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
-
-fn fmt_speed(gb: f64) -> String {
-    if gb < 0.01 {
-        format!("{:.1} MB/s", gb * 1000.0)
-    } else {
-        format!("{gb:.places$} GB/s", places = places(gb))
     }
 }
 
@@ -614,21 +615,6 @@ fn fmt_pages(pages: f64) -> String {
     } else {
         format!("{pages:.2} page/s")
     }
-}
-
-fn number(value: &Value, key: &str) -> Result<f64> {
-    value
-        .get(key)
-        .and_then(Value::as_f64)
-        .with_context(|| format!("`{key}` missing in corpora.json"))
-}
-
-fn string(value: &Value, key: &str) -> String {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
 }
 
 fn read_json(path: &Path) -> Option<Value> {

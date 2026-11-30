@@ -30,6 +30,9 @@ Parsing has been a huge bottleneck for large-scale web crawlers. simdhtml brings
 
 [![SWDE](./figures/swde.svg)](./figures/swde.svg)
 
+(*) bs4 is too slow, so we measure it on a sub sample instead. All other
+engines run the full corpus.
+
 ## Usage
 
 ### Python

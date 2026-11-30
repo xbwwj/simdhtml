@@ -1,7 +1,10 @@
-// Benchmark/test inputs.
-//
-// Common Crawl is streamed from data/commoncrawl/warc/*.warc.gz; SWDE is read
-// from the bounded working set under data/swde/html.
+//! Benchmark and test corpora.
+//!
+//! `cargo xtask data` prepares both datasets on disk: Common Crawl documents
+//! are extracted from the downloaded WARC shards into `data/commoncrawl/html`,
+//! SWDE keeps one file per page under `data/swde/html`. Loading a corpus only
+//! reads the manifest and directory listing; document bytes are read on demand
+//! with [`Corpus::read_into`] so a 15 GiB corpus never has to be resident.
 
 mod cc;
 pub mod fetch;
@@ -11,12 +14,13 @@ mod sample;
 mod swde;
 
 pub use paths::{
-    data_dir, selectors_dir, skip, swde_html_dir, swde_source_dir, warc_dir, wpt_resources,
+    cc_html_dir, cc_manifest, data_dir, selectors_dir, swde_html_dir, swde_source_dir, warc_dir,
+    wpt_resources,
 };
-pub use sample::SamplePolicy;
+pub use sample::{SamplePolicy, hash, select};
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Dataset {
@@ -50,23 +54,29 @@ impl Dataset {
     }
 }
 
+/// One document: metadata plus the path of its prepared bytes.
 #[derive(Clone, Debug)]
 pub struct Doc {
     pub id: String,
+    pub path: PathBuf,
     pub bucket: String,
-    pub vertical: Option<String>,
-    pub site: Option<String>,
+    pub host: Option<String>,
+    pub url: Option<String>,
     pub queries: Vec<String>,
-    pub bytes: Vec<u8>,
+    pub len: usize,
 }
 
 impl Doc {
     pub fn len(&self) -> usize {
-        self.bytes.len()
+        self.len
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bytes.is_empty()
+        self.len == 0
+    }
+
+    pub fn site(&self) -> &str {
+        self.host.as_deref().unwrap_or(&self.id)
     }
 }
 
@@ -81,49 +91,18 @@ pub struct Corpus {
     pub name: String,
     pub docs: Vec<Doc>,
     pub query_sets: Vec<QuerySet>,
+    /// Identifies the prepared inputs (shards, document and byte counts).
+    pub fingerprint: String,
 }
 
 impl Corpus {
-    pub fn load(dataset: Dataset) -> Option<Self> {
-        Self::report(dataset, Self::load_with(dataset, &SamplePolicy::active()))
-    }
-
-    /// Common Crawl sampled with one byte quota per document-size bucket, for
-    /// the per-size figures; other datasets load as usual.
-    pub fn load_stratified(dataset: Dataset) -> Option<Self> {
-        let policy = SamplePolicy::active();
-        let result = match dataset {
-            Dataset::CommonCrawl => cc::load(&policy, true),
-            Dataset::Swde => Self::load_with(dataset, &policy),
-        };
-        Self::report(dataset, result)
-    }
-
-    fn report(dataset: Dataset, result: Result<Self, String>) -> Option<Self> {
-        let policy = SamplePolicy::active();
-        match result {
-            Ok(corpus) if !corpus.docs.is_empty() => {
-                println!(
-                    "{}: {} docs, {:.1} MiB (limit {})",
-                    corpus.name,
-                    corpus.len(),
-                    corpus.mib(),
-                    policy.describe()
-                );
-                Some(corpus)
-            }
-            Ok(_) => None,
-            Err(err) => {
-                skip(dataset.label(), None);
-                eprintln!("  {err}");
-                None
-            }
-        }
+    pub fn load(dataset: Dataset) -> Result<Self, String> {
+        Self::load_with(dataset, &SamplePolicy::active())
     }
 
     pub fn load_with(dataset: Dataset, policy: &SamplePolicy) -> Result<Self, String> {
         match dataset {
-            Dataset::CommonCrawl => cc::load(policy, false),
+            Dataset::CommonCrawl => cc::load(policy),
             Dataset::Swde => swde::load(policy),
         }
     }
@@ -137,11 +116,31 @@ impl Corpus {
     }
 
     pub fn total_bytes(&self) -> u64 {
-        self.docs.iter().map(|doc| doc.bytes.len() as u64).sum()
+        self.docs.iter().map(|doc| doc.len as u64).sum()
     }
 
     pub fn mib(&self) -> f64 {
         self.total_bytes() as f64 / (1024.0 * 1024.0)
+    }
+
+    /// Bytes of document `index`, replacing the contents of `buf`.
+    pub fn read_into(&self, index: usize, buf: &mut Vec<u8>) -> Result<(), String> {
+        use std::io::Read;
+
+        let doc = &self.docs[index];
+        let mut file = std::fs::File::open(&doc.path)
+            .map_err(|err| format!("{}: {err}", doc.path.display()))?;
+        buf.clear();
+        buf.reserve(doc.len);
+        file.read_to_end(buf)
+            .map_err(|err| format!("{}: {err}", doc.path.display()))?;
+        Ok(())
+    }
+
+    pub fn read(&self, index: usize) -> Result<Vec<u8>, String> {
+        let mut buf = Vec::new();
+        self.read_into(index, &mut buf)?;
+        Ok(buf)
     }
 
     pub fn buckets(&self) -> BTreeMap<String, Vec<usize>> {
@@ -152,62 +151,37 @@ impl Corpus {
         out
     }
 
-    /// Buckets ordered by document size; datasets without a size
-    /// stratification keep their name order.
-    pub fn buckets_by_size(&self) -> Vec<(String, Vec<usize>)> {
-        let mut buckets: Vec<(String, Vec<usize>)> = self.buckets().into_iter().collect();
-        buckets.sort_by(|a, b| {
-            cc::bucket_rank(&a.0)
-                .cmp(&cc::bucket_rank(&b.0))
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        buckets
-    }
-
-    pub fn subset(&self, name: &str, ids: &[usize]) -> Subset<'_> {
-        Subset {
-            name: name.to_string(),
-            docs: ids.iter().map(|&i| &self.docs[i]).collect(),
-        }
-    }
-
     pub fn workload_sets(&self) -> Vec<(String, Vec<String>)> {
         self.query_sets
             .iter()
             .map(|set| (set.name.clone(), set.queries.clone()))
             .collect()
     }
+
+    pub fn info(&self) -> CorpusInfo {
+        CorpusInfo {
+            name: self.name.clone(),
+            docs: self.docs.len(),
+            bytes: self.total_bytes(),
+            fingerprint: self.fingerprint.clone(),
+        }
+    }
 }
 
+/// What a benchmark reports about its input.
 #[derive(Clone, Debug)]
-pub struct Subset<'a> {
+pub struct CorpusInfo {
     pub name: String,
-    pub docs: Vec<&'a Doc>,
-}
-
-impl Subset<'_> {
-    pub fn len(&self) -> usize {
-        self.docs.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.docs.is_empty()
-    }
-
-    pub fn total_bytes(&self) -> u64 {
-        self.docs.iter().map(|doc| doc.bytes.len() as u64).sum()
-    }
-
-    pub fn mib(&self) -> f64 {
-        self.total_bytes() as f64 / (1024.0 * 1024.0)
-    }
+    pub docs: usize,
+    pub bytes: u64,
+    pub fingerprint: String,
 }
 
 pub fn read_selector_sets(dir: &Path) -> Vec<QuerySet> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut files: Vec<std::path::PathBuf> = entries
+    let mut files: Vec<PathBuf> = entries
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "sel"))
@@ -240,10 +214,4 @@ pub fn size_bucket(bytes: usize) -> &'static str {
         524288..=2097151 => "512KiB-2MiB",
         _ => ">2MiB",
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Quota {
-    pub docs: usize,
-    pub bytes: usize,
 }
