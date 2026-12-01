@@ -27,7 +27,7 @@ def bs4_parse_select(html: str):
 def simd_bs4_parse_select(html: str):
     from simdsel.bs4 import BeautifulSoup
 
-    soup = BeautifulSoup(html, mode="none")
+    soup = BeautifulSoup(html, mode="spec")
     return [soup.select(q) for q in QUERIES], soup
 
 
@@ -45,7 +45,7 @@ def bs4_parse_select_drop(html: str):
 def simd_bs4_parse_select_drop(html: str):
     from simdsel.bs4 import BeautifulSoup
 
-    soup = BeautifulSoup(html, mode="none")
+    soup = BeautifulSoup(html, mode="spec")
     for q in QUERIES:
         soup.select(q)
     for tag in soup.find_all("p"):
@@ -70,7 +70,7 @@ def bs4_mutate(html: str):
 def simd_bs4_mutate(html: str):
     from simdsel.bs4 import BeautifulSoup
 
-    soup = BeautifulSoup(html, mode="none")
+    soup = BeautifulSoup(html, mode="spec")
     for index, tag in enumerate(soup.select("div")[:200]):
         tag["data-i"] = str(index)
         child = soup.new_tag("span")

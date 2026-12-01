@@ -17,7 +17,7 @@ use pyo3::types::{
 use simdhtml::character_reference::decode_character_references;
 use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
 use simdsel::DropError;
-use simdsel::mutable::{MutKind, NodeKey, Tree, TreeError};
+use simdsel::mutable::{CommentKind, MutKind, NodeKey, Tree, TreeError};
 use simdsel::prelude::{Document, Error, Selector};
 
 create_exception!(_simdsel, CannotRemoveElementWithoutRoot, PyException);
@@ -96,11 +96,18 @@ impl PyNode {
     /// One of `"document"`, `"element"`, `"text"`, `"comment"`.
     #[getter]
     fn kind(&self) -> &'static str {
-        match self.tree.borrow().kind(self.key) {
+        let tree = self.tree.borrow();
+        match tree.kind(self.key) {
             MutKind::Document => "document",
             MutKind::Element => "element",
             MutKind::Text => "text",
-            MutKind::Comment => "comment",
+            MutKind::Comment => match tree.comment_kind(self.key) {
+                CommentKind::Comment => "comment",
+                CommentKind::Cdata => "cdata",
+                CommentKind::ProcessingInstruction => "processing-instruction",
+                CommentKind::Declaration => "declaration",
+                CommentKind::Doctype => "doctype",
+            },
         }
     }
 
@@ -116,10 +123,14 @@ impl PyNode {
         self.tree.borrow().attrs(self.key).to_vec()
     }
 
-    /// Subtree text content.
+    /// Subtree text content; comment-like nodes return their own string.
     #[getter]
     fn text(&self) -> String {
-        self.tree.borrow().text_content(self.key)
+        let tree = self.tree.borrow();
+        match tree.kind(self.key) {
+            MutKind::Text | MutKind::Comment => tree.text(self.key).to_string(),
+            _ => tree.text_content(self.key),
+        }
     }
 
     /// Serialized HTML.
@@ -246,6 +257,31 @@ impl PyNode {
     fn new_text(&self, text: &str) -> PyNode {
         let key = self.tree.borrow_mut().new_text(text);
         PyNode::new(Rc::clone(&self.tree), key)
+    }
+
+    /// Clones this node (and, by default, its subtree) as a detached node.
+    #[pyo3(signature = (deep=true))]
+    fn clone_node(&self, deep: bool) -> PyNode {
+        let key = self.tree.borrow_mut().clone_node(self.key, deep);
+        PyNode::new(Rc::clone(&self.tree), key)
+    }
+
+    /// Creates a detached comment-like node in the same tree.
+    fn new_comment(&self, text: &str, kind: &str) -> PyResult<PyNode> {
+        let kind = match kind {
+            "comment" => CommentKind::Comment,
+            "cdata" => CommentKind::Cdata,
+            "processing-instruction" => CommentKind::ProcessingInstruction,
+            "declaration" => CommentKind::Declaration,
+            "doctype" => CommentKind::Doctype,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown comment kind {other:?}"
+                )));
+            }
+        };
+        let key = self.tree.borrow_mut().new_comment(text, kind);
+        Ok(PyNode::new(Rc::clone(&self.tree), key))
     }
 
     fn append(&self, child: &PyNode) -> PyResult<()> {

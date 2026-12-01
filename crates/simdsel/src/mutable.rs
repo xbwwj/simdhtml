@@ -37,6 +37,16 @@ pub enum MutKind {
     Comment,
 }
 
+/// Comment-like node subtype.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommentKind {
+    Comment,
+    Cdata,
+    ProcessingInstruction,
+    Declaration,
+    Doctype,
+}
+
 /// A mutation error.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TreeError {
@@ -71,6 +81,7 @@ struct MutNode {
     name: String,
     attrs: Vec<(String, String)>,
     text: String,
+    comment: CommentKind,
     ns: Namespace,
     destroyed: bool,
     detached: bool,
@@ -88,6 +99,7 @@ impl MutNode {
             name: String::new(),
             attrs: Vec::new(),
             text: String::new(),
+            comment: CommentKind::Comment,
             ns: Namespace::HTML,
             destroyed: false,
             detached: false,
@@ -143,8 +155,12 @@ impl Tree {
                         decode_character_references(raw, true).into_owned(),
                     ));
                 }
-            } else if kind == MutKind::Text || kind == MutKind::Comment {
+            } else if kind == MutKind::Text {
                 item.text = doc.text(id).into_owned();
+            } else if kind == MutKind::Comment {
+                let (comment, text) = classify_comment(&doc, id);
+                item.comment = comment;
+                item.text = text;
             }
             nodes.push(item);
         }
@@ -209,6 +225,10 @@ impl Tree {
 
     pub fn text(&self, key: NodeKey) -> &str {
         &self.nodes[key as usize].text
+    }
+
+    pub fn comment_kind(&self, key: NodeKey) -> CommentKind {
+        self.nodes[key as usize].comment
     }
 
     pub fn parent(&self, key: NodeKey) -> Option<NodeKey> {
@@ -295,23 +315,49 @@ impl Tree {
                     escape_text(&node.text, out);
                 }
             }
-            MutKind::Comment => {
-                out.push_str("<!--");
-                out.push_str(&node.text);
-                out.push_str("-->");
-            }
+            MutKind::Comment => match node.comment {
+                CommentKind::Comment => {
+                    out.push_str("<!--");
+                    out.push_str(&node.text);
+                    out.push_str("-->");
+                }
+                CommentKind::Cdata => {
+                    out.push_str("<![CDATA[");
+                    out.push_str(&node.text);
+                    out.push_str("]]>");
+                }
+                CommentKind::ProcessingInstruction => {
+                    out.push_str("<?");
+                    out.push_str(&node.text);
+                    out.push('>');
+                }
+                CommentKind::Declaration => {
+                    out.push_str("<!");
+                    out.push_str(&node.text);
+                    out.push('>');
+                }
+                CommentKind::Doctype => {
+                    out.push_str("<!DOCTYPE ");
+                    out.push_str(&node.text);
+                    out.push('>');
+                }
+            },
             MutKind::Element => {
                 out.push('<');
                 out.push_str(&node.name);
-                for (name, value) in &node.attrs {
+                let mut attrs: Vec<&(String, String)> = node.attrs.iter().collect();
+                attrs.sort_by(|a, b| a.0.cmp(&b.0));
+                for (name, value) in attrs {
                     out.push(' ');
                     out.push_str(name);
                     out.push_str("=\"");
                     escape_attr(value, out);
                     out.push('"');
                 }
-                out.push('>');
-                if !is_void(&node.name) {
+                if is_void(&node.name) {
+                    out.push_str("/>");
+                } else {
+                    out.push('>');
                     let mut child = node.first_child;
                     while let Some(current) = child {
                         self.write_node(current, out);
@@ -387,6 +433,37 @@ impl Tree {
     pub fn new_text(&mut self, text: &str) -> NodeKey {
         let mut node = MutNode::new(MutKind::Text);
         node.text = text.to_string();
+        let key = self.nodes.len() as NodeKey;
+        self.nodes.push(node);
+        self.touch();
+        key
+    }
+
+    pub fn clone_node(&mut self, key: NodeKey, deep: bool) -> NodeKey {
+        let source = &self.nodes[key as usize];
+        let mut node = MutNode::new(source.kind);
+        node.name = source.name.clone();
+        node.attrs = source.attrs.clone();
+        node.text = source.text.clone();
+        node.comment = source.comment;
+        node.ns = source.ns;
+        let new_key = self.nodes.len() as NodeKey;
+        self.nodes.push(node);
+        if deep {
+            let children = self.children(key);
+            for child in children {
+                let cloned = self.clone_node(child, true);
+                let _ = self.append(new_key, cloned);
+            }
+        }
+        self.touch();
+        new_key
+    }
+
+    pub fn new_comment(&mut self, text: &str, kind: CommentKind) -> NodeKey {
+        let mut node = MutNode::new(MutKind::Comment);
+        node.text = text.to_string();
+        node.comment = kind;
         let key = self.nodes.len() as NodeKey;
         self.nodes.push(node);
         self.touch();
@@ -735,6 +812,70 @@ impl Tree {
         self.epoch += 1;
         self.snapshots.clear();
     }
+}
+
+fn classify_comment(doc: &Document<'_>, id: NodeId) -> (CommentKind, String) {
+    let node = doc.node(id);
+    let span = node.span();
+    let raw = &doc.input[span.start as usize..span.end as usize];
+    let text = |start: usize, end: usize| {
+        std::str::from_utf8(&raw[start.min(raw.len())..end.min(raw.len())])
+            .unwrap_or_default()
+            .to_string()
+    };
+    if node.is_doctype()
+        || raw
+            .get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"<!doctype"))
+    {
+        let mut body = text(9, raw.len());
+        body = body.trim_start().to_string();
+        if body.ends_with('>') {
+            body.pop();
+        }
+        return (CommentKind::Doctype, body.trim_end().to_string());
+    }
+    if raw.starts_with(b"<!--") {
+        let end = if raw.ends_with(b"-->") {
+            raw.len() - 3
+        } else {
+            raw.len()
+        };
+        return (CommentKind::Comment, text(4, end));
+    }
+    if raw.starts_with(b"<![CDATA[") {
+        let end = if raw.ends_with(b"]]>") {
+            raw.len() - 3
+        } else {
+            raw.len()
+        };
+        return (CommentKind::Cdata, text(9, end));
+    }
+    if raw.starts_with(b"[CDATA[") {
+        let end = if raw.ends_with(b"]]") {
+            raw.len() - 2
+        } else {
+            raw.len()
+        };
+        return (CommentKind::Cdata, text(7, end));
+    }
+    if raw.starts_with(b"<?") {
+        let end = if raw.ends_with(b">") {
+            raw.len() - 1
+        } else {
+            raw.len()
+        };
+        return (CommentKind::ProcessingInstruction, text(2, end));
+    }
+    if raw.starts_with(b"<!") {
+        let end = if raw.ends_with(b">") {
+            raw.len() - 1
+        } else {
+            raw.len()
+        };
+        return (CommentKind::Comment, text(2, end));
+    }
+    (CommentKind::Comment, doc.text(id).into_owned())
 }
 
 fn append_escaped_attr(value: &str, out: &mut Vec<u8>) {
