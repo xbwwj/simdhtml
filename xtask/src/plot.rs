@@ -130,7 +130,7 @@ const CHARTS: [ChartSpec; 3] = [
         out: "cc",
         title: "Main Content & Link Extraction",
         subtitle: "Common Crawl (CC-MAIN-2026-43, October 2026)",
-        axis: "Extraction speed (pages/s per core, higher is better)",
+        axis: "Extraction speed (page/s per core, higher is better)",
         layout: Layout::Whole {
             rust: "extract/commoncrawl",
             python: "python/commoncrawl",
@@ -140,7 +140,7 @@ const CHARTS: [ChartSpec; 3] = [
         out: "cc-size",
         title: "Main Content & Link Extraction",
         subtitle: "Common Crawl grouped by document size (CC-MAIN-2026-43, October 2026)",
-        axis: "Extraction speed (pages/s per core, higher is better)",
+        axis: "Extraction speed (page/s per core, higher is better)",
         layout: Layout::Buckets {
             rust_prefix: "extract/commoncrawl",
             python_prefix: "python/commoncrawl",
@@ -150,7 +150,7 @@ const CHARTS: [ChartSpec; 3] = [
         out: "swde",
         title: "Structured Data Extraction",
         subtitle: "SWDE dataset, tag heavy documents",
-        axis: "Extraction speed (pages/s per core, higher is better)",
+        axis: "Extraction speed (page/s per core, higher is better)",
         layout: Layout::Whole {
             rust: "extract/swde",
             python: "python/swde",

@@ -198,5 +198,5 @@
 <rect x="1166.0" y="1098.5" width="5.5" height="19" fill="#454545"/>
 <text x="1154.0" y="1114.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="16" fill="#f2f2f2" text-anchor="end">bs4 (lxml) *</text>
 <text x="1179.5" y="1114.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="16" fill="#c9c9c9">5.81 page/s</text>
-<text x="950.0" y="1246.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="21" fill="#c9c9c9" text-anchor="middle">Extraction speed (pages/s per core, higher is better)</text>
+<text x="950.0" y="1246.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="21" fill="#c9c9c9" text-anchor="middle">Extraction speed (page/s per core, higher is better)</text>
 </svg>

@@ -1,6 +1,6 @@
 # simdsel
 
-**A gigabytes fast HTML parser and selector, powered by Rust and SIMD.**
+**A blazing fast HTML parser and selector engine, powered by Rust and SIMD.**
 
 `simdsel` is the Python binding for [`simdhtml`](https://github.com/xbwwj/simdhtml).
 It keeps the `parsel` selector surface while replacing the parsing and selection

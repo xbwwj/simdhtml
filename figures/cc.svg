@@ -45,5 +45,5 @@
 <text x="352.0" y="884.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="30" fill="#f2f2f2" text-anchor="end">bs4 (lxml) *</text>
 <text x="352.0" y="915.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="20" fill="#8b8b8b" text-anchor="end">Python</text>
 <text x="410.1" y="899.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="25" fill="#f2f2f2">34.8 page/s</text>
-<text x="961.0" y="1009.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="22" fill="#c9c9c9" text-anchor="middle">Extraction speed (pages/s per core, higher is better)</text>
+<text x="961.0" y="1009.0" font-family="Inter, 'Segoe UI', 'Helvetica Neue', 'DejaVu Sans', Arial, sans-serif" font-size="22" fill="#c9c9c9" text-anchor="middle">Extraction speed (page/s per core, higher is better)</text>
 </svg>
