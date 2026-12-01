@@ -22,6 +22,9 @@ pub(super) struct ChildIndex {
 /// [`crate::facade::Selector`] shares one across a selector chain.
 #[derive(Debug, Default)]
 pub struct QueryCache {
+    /// Nodes dropped from the document; the child index skips them so
+    /// `:nth-child` and `:has` see the post-drop tree.
+    detached: Option<BitSet>,
     child_index: OnceCell<ChildIndex>,
     tag_masks: RefCell<FxHashMap<String, BitSet>>,
     attr_masks: RefCell<FxHashMap<String, BitSet>>,
@@ -32,6 +35,18 @@ impl QueryCache {
     /// Creates an empty query cache.
     pub fn root() -> Self {
         Self::default()
+    }
+
+    /// Creates a cache for a document with dropped nodes.
+    pub fn with_detached(detached: BitSet) -> Self {
+        Self {
+            detached: Some(detached),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn detached(&self) -> Option<&BitSet> {
+        self.detached.as_ref()
     }
 
     pub(super) fn get_tag_mask(&self, name: &str) -> Option<BitSet> {
@@ -64,8 +79,16 @@ impl QueryCache {
     pub(super) fn child_index(&self, doc: &Document<'_>, n: usize) -> &ChildIndex {
         self.child_index.get_or_init(|| {
             let node = |id: u32| doc.node(NodeId::new(id));
+            let kept = |id: u32| {
+                self.detached
+                    .as_ref()
+                    .is_none_or(|detached| !detached.get(NodeId::new(id)))
+            };
             let mut child_start = vec![0u32; n + 1];
             for id in 1..n as u32 {
+                if !kept(id) {
+                    continue;
+                }
                 let parent = node(id).parent();
                 if parent.index() < n {
                     child_start[parent.index()] += 1;
@@ -85,6 +108,9 @@ impl QueryCache {
             let mut element_child_count = vec![0u32; n];
             let mut element_index = vec![0u32; n];
             for id in 1..n as u32 {
+                if !kept(id) {
+                    continue;
+                }
                 let parent = node(id).parent();
                 if parent.index() >= n {
                     continue;

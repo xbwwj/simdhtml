@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 
 use simdhtml::document::Document;
 use simdhtml::document::id::{NodeId, TagId};
@@ -63,6 +63,7 @@ pub(super) struct Eval<'a> {
     n: usize,
     cache: &'a QueryCache,
     scope: OnceCell<BitSet>,
+    scope_detached: Cell<bool>,
     root_element: Option<NodeId>,
 }
 
@@ -86,12 +87,52 @@ impl<'a> Eval<'a> {
             n,
             cache,
             scope: OnceCell::new(),
+            scope_detached: Cell::new(false),
             root_element,
         }
     }
 
     fn child_index(&self) -> &ChildIndex {
         self.cache.child_index(self.doc, self.n)
+    }
+
+    #[inline]
+    fn detached(&self) -> Option<&BitSet> {
+        self.cache.detached()
+    }
+
+    #[inline]
+    fn is_detached(&self, id: NodeId) -> bool {
+        self.detached().is_some_and(|detached| detached.get(id))
+    }
+
+    /// Remove dropped nodes unless the query is scoped inside a dropped subtree.
+    fn live_filter(&self, mask: &mut BitSet) {
+        if self.scope_detached.get() {
+            return;
+        }
+        if let Some(detached) = self.detached() {
+            mask.and_not_assign(detached);
+        }
+    }
+
+    fn text_content(&self, id: NodeId) -> String {
+        let node = self.doc.node(id);
+        if node.is_text() {
+            return self.doc.text(id).into_owned();
+        }
+        let root_detached = self.is_detached(id);
+        let mut out = String::new();
+        for index in id.get()..node.subtree_end().get() {
+            let child = NodeId::new(index);
+            if !root_detached && self.is_detached(child) {
+                continue;
+            }
+            if self.doc.node(child).is_text() {
+                out.push_str(&self.doc.text(child));
+            }
+        }
+        out
     }
 
     /// Computes the selector mask and applies an optional root-subtree
@@ -107,6 +148,8 @@ impl<'a> Eval<'a> {
     }
 
     fn set_scope(&self, roots: Option<&[NodeId]>) {
+        self.scope_detached
+            .set(roots.is_some_and(|roots| roots.iter().any(|&root| self.is_detached(root))));
         let mut mask = BitSet::new(self.n);
         match roots {
             None => {
@@ -137,6 +180,7 @@ impl<'a> Eval<'a> {
     ) -> Result<BitSet> {
         self.set_scope(roots);
         let mut mask = self.selector_mask(selector, 0)?;
+        self.live_filter(&mut mask);
         if let Some(roots) = roots
             && !(roots.len() == 1 && roots[0] == NodeId::ROOT)
         {
@@ -283,7 +327,9 @@ impl<'a> Eval<'a> {
                 for &id in set {
                     let mut child = self.doc.node(id).first_child();
                     while child != NodeId::NONE {
-                        windows.push((child, child + 1));
+                        if !self.is_detached(child) {
+                            windows.push((child, child + 1));
+                        }
                         child = self.doc.node(child).next_sibling();
                     }
                 }
@@ -291,7 +337,9 @@ impl<'a> Eval<'a> {
             Combinator::Adjacent => {
                 for &id in set {
                     let mut next = self.doc.node(id).next_sibling();
-                    while next != NodeId::NONE && !self.doc.node(next).is_element() {
+                    while next != NodeId::NONE
+                        && (self.is_detached(next) || !self.doc.node(next).is_element())
+                    {
                         next = self.doc.node(next).next_sibling();
                     }
                     if next != NodeId::NONE {
@@ -303,7 +351,9 @@ impl<'a> Eval<'a> {
                 for &id in set {
                     let mut next = self.doc.node(id).next_sibling();
                     while next != NodeId::NONE {
-                        windows.push((next, next + 1));
+                        if !self.is_detached(next) {
+                            windows.push((next, next + 1));
+                        }
                         next = self.doc.node(next).next_sibling();
                     }
                 }
@@ -328,7 +378,7 @@ impl<'a> Eval<'a> {
         for &(start, end) in windows {
             for id in start.get()..end.get() {
                 let id = NodeId::new(id);
-                if candidates.as_ref().is_some_and(|c| !c.get(id)) {
+                if self.is_detached(id) || candidates.as_ref().is_some_and(|c| !c.get(id)) {
                     continue;
                 }
                 let node = self.doc.node(id);
@@ -473,23 +523,24 @@ impl<'a> Eval<'a> {
 
         if let Some(tag) = &compound.tag {
             for id in self.tag_mask(tag).iter_set() {
-                if self.matches_static(id, compound, true) {
+                if !self.is_detached(id) && self.matches_static(id, compound, true) {
                     mask.set(id);
                 }
             }
         } else if let Some(candidates) = self.attr_candidates(compound) {
             for id in candidates.iter_set() {
-                if self.matches_static(id, compound, false) {
+                if !self.is_detached(id) && self.matches_static(id, compound, false) {
                     mask.set(id);
                 }
             }
         } else {
             for id in 0..self.n {
-                if !self.doc.node(NodeId::new(id as u32)).is_element() {
+                let id = NodeId::new(id as u32);
+                if self.is_detached(id) || !self.doc.node(id).is_element() {
                     continue;
                 }
-                if self.matches_static(NodeId::new(id as u32), compound, false) {
-                    mask.set(NodeId::new(id as u32));
+                if self.matches_static(id, compound, false) {
+                    mask.set(id);
                 }
             }
         }
@@ -497,6 +548,7 @@ impl<'a> Eval<'a> {
         for pseudo in &compound.pseudos {
             self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref(), depth)?;
         }
+        self.live_filter(&mut mask);
         if compound.pseudos.is_empty() {
             self.cache.put_compound(compound.clone(), mask.clone());
         }
@@ -689,17 +741,22 @@ impl<'a> Eval<'a> {
             Pseudo::Root => {
                 self.filter(mask, |id| Some(id) == self.root_element);
             }
-            Pseudo::Empty => {
-                self.filter(mask, |id| self.doc.node(id).first_child() == NodeId::NONE)
-            }
+            Pseudo::Empty => self.filter(mask, |id| {
+                let mut child = self.doc.node(id).first_child();
+                while child != NodeId::NONE {
+                    if !self.is_detached(child) {
+                        return false;
+                    }
+                    child = self.doc.node(child).next_sibling();
+                }
+                true
+            }),
             Pseudo::Scope => {
                 let scope = self.scope_mask().clone();
                 mask.and_assign(&scope);
             }
             Pseudo::Contains(text) => {
-                self.filter(mask, |id| {
-                    crate::access::text_content(self.doc, id).contains(text)
-                });
+                self.filter(mask, |id| self.text_content(id).contains(text));
             }
             Pseudo::OnlyOfType => {
                 self.filter_of_type(mask, tag, OfType::First);
@@ -766,7 +823,8 @@ impl<'a> Eval<'a> {
             }
             *budget -= 1;
             let child_node = self.doc.node(child);
-            let hit = child_node.is_element()
+            let hit = !self.is_detached(child)
+                && child_node.is_element()
                 && match &want {
                     None => true,
                     Some((code, name)) => {
@@ -1009,7 +1067,7 @@ impl<'a> Eval<'a> {
             PseudoElement::Text => {
                 let mut child = self.doc.node(record.node).first_child();
                 while child != NodeId::NONE {
-                    if self.doc.node(child).is_text() {
+                    if !self.is_detached(child) && self.doc.node(child).is_text() {
                         out.push(MatchRecord {
                             node: child,
                             kind: MatchKind::Text,

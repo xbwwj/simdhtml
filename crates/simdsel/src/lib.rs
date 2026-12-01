@@ -105,7 +105,7 @@ pub mod projection {
     pub use crate::css::select::{Count, Html, Projection, Texts};
 }
 
-pub use error::{Error, Result};
+pub use error::{DropError, Error, Result};
 pub use facade::Selector;
 pub use projection::{Count, Html, Projection, Texts};
 pub use xpath::XPath;

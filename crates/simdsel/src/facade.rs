@@ -1,18 +1,22 @@
 //! The parsel-shaped [`Selector`].
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use simdhtml::document::Document;
 use simdhtml::document::id::NodeId;
+use simdhtml::document::node::NodeKind;
 use simdhtml::parse::{EncodingMode, ParseOptions};
 
+use crate::bitset::BitSet;
 use crate::css::ast::SelectorList;
 use crate::css::cache::QueryCache;
 use crate::css::eval::root_element;
 use crate::css::parser::parse_selector;
 use crate::css::select::{Count, Projection, extract, select_as_within_cache, select_within_cache};
-use crate::error::Result;
+use crate::error::{DropError, Result};
 use crate::record::{MatchKind, MatchRecord};
 use crate::xpath::XPath;
 use crate::xpath::value::{NodeRef, RefKind, Value};
@@ -23,6 +27,56 @@ use crate::xpath::value::{NodeRef, RefKind, Value};
 enum Item {
     Record(MatchRecord),
     Text(String),
+}
+
+/// Deletion-only mutation state shared by every selector derived from one parse.
+///
+/// `detached` marks nodes that are no longer reachable from the document root.
+/// A dropped subtree keeps its preorder ids and `subtree_end`, so queries can
+/// filter it with one bitset and no tape rebuild.
+#[derive(Clone, Debug)]
+pub(crate) struct MutationState {
+    detached: Option<BitSet>,
+    roots: Vec<NodeId>,
+    root_mask: Option<BitSet>,
+    len: usize,
+    epoch: u64,
+}
+
+impl MutationState {
+    fn new(n: usize) -> Self {
+        Self {
+            detached: None,
+            roots: Vec::new(),
+            root_mask: None,
+            len: n,
+            epoch: 0,
+        }
+    }
+
+    #[inline]
+    fn is_active(&self) -> bool {
+        self.epoch != 0
+    }
+
+    #[inline]
+    fn is_detached(&self, node: NodeId) -> bool {
+        self.detached
+            .as_ref()
+            .is_some_and(|detached| detached.get(node))
+    }
+
+    fn mark_subtree(&mut self, root: NodeId, end: NodeId) {
+        let detached = self.detached.get_or_insert_with(|| BitSet::new(self.len));
+        for index in root.index()..end.index() {
+            detached.set(NodeId::new(index as u32));
+        }
+        self.roots.push(root);
+        self.root_mask
+            .get_or_insert_with(|| BitSet::new(self.len))
+            .set(root);
+        self.epoch += 1;
+    }
 }
 
 /// An owned document or a result set, like parsel's `Selector`/`SelectorList`.
@@ -44,6 +98,8 @@ pub struct Selector<'a> {
     /// selector.  A function of the document, not of `roots`, so it stays valid
     /// as queries narrow; built on demand.
     cache: Rc<QueryCache>,
+    /// Deletion-only mutation state, shared by every selector from this parse.
+    mutation: Rc<RefCell<MutationState>>,
 }
 
 impl<'a> Selector<'a> {
@@ -59,11 +115,13 @@ impl<'a> Selector<'a> {
     /// ```
     pub fn new(doc: Document<'a>) -> Self {
         let root = Item::Record(document_record(&doc));
+        let mutation = Rc::new(RefCell::new(MutationState::new(doc.nodes.len())));
         Self {
             doc: Rc::new(doc),
             roots: vec![NodeId::ROOT],
             items: vec![root],
             cache: Rc::new(QueryCache::root()),
+            mutation,
         }
     }
 
@@ -113,6 +171,7 @@ impl<'a> Selector<'a> {
                 },
                 items: vec![item.clone()],
                 cache: Rc::clone(&self.cache),
+                mutation: Rc::clone(&self.mutation),
             })
             .collect()
     }
@@ -180,13 +239,33 @@ impl<'a> Selector<'a> {
     /// them). `::text` and `::attr(name)` select text and attribute values.
     pub fn css(&self, query: &str) -> Result<Self> {
         let parsed = Self::compiled(query)?;
-        let records = select_within_cache(&self.doc, &parsed, &self.roots, &self.cache)?;
+        let mutation = self.mutation.borrow();
+        let active = mutation.is_active();
+        let scope_detached = self.roots.iter().any(|&root| mutation.is_detached(root));
+        let cache = if active && !scope_detached {
+            Rc::new(QueryCache::with_detached(
+                mutation
+                    .detached
+                    .clone()
+                    .expect("active mutation has a detached mask"),
+            ))
+        } else if active {
+            Rc::new(QueryCache::root())
+        } else {
+            Rc::clone(&self.cache)
+        };
+        let mut records = select_within_cache(&self.doc, &parsed, &self.roots, &cache)?;
+        if active && !scope_detached {
+            records.retain(|record| !mutation.is_detached(record.node));
+        }
+        drop(mutation);
         let roots = records.iter().map(|record| record.node).collect::<Vec<_>>();
         Ok(Self {
             doc: Rc::clone(&self.doc),
             roots,
             items: records.into_iter().map(Item::Record).collect(),
-            cache: Rc::clone(&self.cache),
+            cache,
+            mutation: Rc::clone(&self.mutation),
         })
     }
 
@@ -197,6 +276,21 @@ impl<'a> Selector<'a> {
     /// Text results cannot be queried further, as in parsel.
     pub fn xpath(&self, expr: &str) -> Result<Self> {
         let path = XPath::new(expr)?;
+        let mutation = self.mutation.borrow();
+        let active = mutation.is_active();
+        let scope_detached = self.roots.iter().any(|&root| mutation.is_detached(root));
+        let cache = if active && !scope_detached {
+            Rc::new(QueryCache::with_detached(
+                mutation
+                    .detached
+                    .clone()
+                    .expect("active mutation has a detached mask"),
+            ))
+        } else if active {
+            Rc::new(QueryCache::root())
+        } else {
+            Rc::clone(&self.cache)
+        };
         let mut items = Vec::new();
         let mut roots = Vec::new();
         for item in &self.items {
@@ -210,6 +304,9 @@ impl<'a> Selector<'a> {
             match path.eval_at(&self.doc, context)? {
                 Value::Nodes(nodes) => {
                     for node in nodes {
+                        if active && !scope_detached && mutation.is_detached(node.node_id()) {
+                            continue;
+                        }
                         match node.kind() {
                             RefKind::Element => {
                                 let record = element_record(&self.doc, node.node_id());
@@ -231,11 +328,13 @@ impl<'a> Selector<'a> {
                 }
             }
         }
+        drop(mutation);
         Ok(Self {
             doc: Rc::clone(&self.doc),
             roots,
             items,
-            cache: Rc::clone(&self.cache),
+            cache,
+            mutation: Rc::clone(&self.mutation),
         })
     }
 
@@ -243,11 +342,30 @@ impl<'a> Selector<'a> {
     /// records, `Texts` borrows from the document input.
     pub fn css_as<'b, P: Projection>(&'b self, query: &str) -> Result<P::Output<'b>> {
         let parsed = Self::compiled(query)?;
+        let mutation = self.mutation.borrow();
+        if mutation.is_active() {
+            let scope_detached = self.roots.iter().any(|&root| mutation.is_detached(root));
+            let cache = if scope_detached {
+                QueryCache::root()
+            } else {
+                QueryCache::with_detached(
+                    mutation
+                        .detached
+                        .clone()
+                        .expect("active mutation has a detached mask"),
+                )
+            };
+            return select_as_within_cache::<P>(&self.doc, &parsed, &self.roots, &cache);
+        }
+        drop(mutation);
         select_as_within_cache::<P>(&self.doc, &parsed, &self.roots, &self.cache)
     }
 
     /// Counts CSS matches without materializing records.
     pub fn css_count(&self, query: &str) -> Result<usize> {
+        if self.mutation.borrow().is_active() {
+            return Ok(self.css(query)?.len());
+        }
         self.css_as::<Count>(query)
     }
 
@@ -268,7 +386,7 @@ impl<'a> Selector<'a> {
     /// First result's text content.
     pub fn text(&self) -> Option<Cow<'_, str>> {
         match self.items.first()? {
-            Item::Record(record) => record_text(&self.doc, record),
+            Item::Record(record) => self.record_text(record),
             Item::Text(text) => Some(Cow::Borrowed(text)),
         }
     }
@@ -278,7 +396,7 @@ impl<'a> Selector<'a> {
         self.items
             .iter()
             .filter_map(|item| match item {
-                Item::Record(record) => record_text(&self.doc, record),
+                Item::Record(record) => self.record_text(record),
                 Item::Text(text) => Some(Cow::Borrowed(text.as_str())),
             })
             .collect()
@@ -294,9 +412,182 @@ impl<'a> Selector<'a> {
 
     fn item_value<'s>(&'s self, item: &'s Item) -> Cow<'s, str> {
         match item {
-            Item::Record(record) => extract(&self.doc, record),
+            Item::Record(record) => self.extract_record(record),
             Item::Text(text) => Cow::Borrowed(text),
         }
+    }
+
+    /// The node id of a single-node selector.  `None` for scalars and empty
+    /// result sets.
+    pub fn node_id(&self) -> Option<NodeId> {
+        match self.items.first()? {
+            Item::Record(record) => Some(record.node),
+            Item::Text(_) => None,
+        }
+    }
+
+    /// Whether `node` has been dropped from the document.
+    pub fn is_detached(&self, node: NodeId) -> bool {
+        self.mutation.borrow().is_detached(node)
+    }
+
+    /// A selector rooted at one node, sharing the document and mutation state.
+    pub fn at(&self, node: NodeId) -> Self {
+        let record = match self.doc.node(node).kind() {
+            NodeKind::Element => element_record(&self.doc, node),
+            NodeKind::Document => MatchRecord {
+                node,
+                kind: MatchKind::Element,
+                span: 0..self.doc.input.len() as u32,
+                outer_end: self.doc.input.len() as u32,
+                attr: None,
+            },
+            NodeKind::Text | NodeKind::Comment => MatchRecord {
+                node,
+                kind: MatchKind::Text,
+                span: self.doc.node(node).span(),
+                outer_end: self.doc.node(node).outer_end(),
+                attr: None,
+            },
+        };
+        let mutation = self.mutation.borrow();
+        let cache = if mutation.is_active() && !mutation.is_detached(node) {
+            Rc::new(QueryCache::with_detached(
+                mutation
+                    .detached
+                    .clone()
+                    .expect("active mutation has a detached mask"),
+            ))
+        } else if mutation.is_active() {
+            Rc::new(QueryCache::root())
+        } else {
+            Rc::clone(&self.cache)
+        };
+        drop(mutation);
+        Self {
+            doc: Rc::clone(&self.doc),
+            roots: vec![node],
+            items: vec![Item::Record(record)],
+            cache,
+            mutation: Rc::clone(&self.mutation),
+        }
+    }
+
+    /// Removes every element result and its subtree from the document, like
+    /// parsel's `Selector.drop` / `SelectorList.drop`.
+    pub fn drop(&self) -> Result<(), DropError> {
+        for item in &self.items {
+            let record = match item {
+                Item::Text(_) => return Err(DropError::PseudoElement),
+                Item::Record(record) => record,
+            };
+            if record.kind != MatchKind::Element {
+                return Err(DropError::PseudoElement);
+            }
+            let node = self.doc.node(record.node);
+            if record.node == NodeId::ROOT || node.parent() == NodeId::ROOT {
+                return Err(DropError::Root);
+            }
+            let mut mutation = self.mutation.borrow_mut();
+            if mutation
+                .root_mask
+                .as_ref()
+                .is_some_and(|roots| roots.get(record.node))
+            {
+                return Err(DropError::Root);
+            }
+            mutation.mark_subtree(record.node, node.subtree_end());
+        }
+        Ok(())
+    }
+
+    fn extract_record<'s>(&'s self, record: &MatchRecord) -> Cow<'s, str> {
+        if record.kind == MatchKind::Element && self.mutation.borrow().is_active() {
+            return Cow::Owned(self.serialize_node(record.node));
+        }
+        extract(&self.doc, record)
+    }
+
+    fn record_text<'s>(&'s self, record: &MatchRecord) -> Option<Cow<'s, str>> {
+        match record.kind {
+            MatchKind::Element => Some(Cow::Owned(self.text_content(record.node))),
+            MatchKind::Text => Some(self.doc.text(record.node)),
+            MatchKind::Attr => None,
+        }
+    }
+
+    fn text_content(&self, node: NodeId) -> String {
+        let mutation = self.mutation.borrow();
+        if !mutation.is_active() {
+            return crate::access::text_content(&self.doc, node);
+        }
+        let current = self.doc.node(node);
+        if current.is_text() {
+            return self.doc.text(node).into_owned();
+        }
+        let root_detached = mutation.is_detached(node);
+        let mut out = String::new();
+        for index in node.get()..current.subtree_end().get() {
+            let child = NodeId::new(index);
+            if !root_detached && mutation.is_detached(child) {
+                continue;
+            }
+            if self.doc.node(child).is_text() {
+                out.push_str(&self.doc.text(child));
+            }
+        }
+        out
+    }
+
+    /// Source bytes of `node`, with every dropped descendant span excised.
+    fn serialize_node(&self, node: NodeId) -> String {
+        let current = self.doc.node(node);
+        if !current.is_element() {
+            return self.doc.text(node).into_owned();
+        }
+        let start = current.span().start as usize;
+        let end = current.outer_end() as usize;
+        if start >= end || end > self.doc.input.len() {
+            return String::new();
+        }
+        let mutation = self.mutation.borrow();
+        let mut ranges: Vec<Range<usize>> = mutation
+            .roots
+            .iter()
+            .filter(|&&root| {
+                root != node
+                    && root.index() > node.index()
+                    && root.index() < current.subtree_end().index()
+            })
+            .map(|&root| {
+                let dropped = self.doc.node(root);
+                dropped.span().start as usize..dropped.outer_end() as usize
+            })
+            .filter(|range| range.start >= start && range.end <= end && range.start < range.end)
+            .collect();
+        ranges.sort_by_key(|range| range.start);
+        let mut merged: Vec<Range<usize>> = Vec::new();
+        for range in ranges {
+            if let Some(last) = merged.last_mut()
+                && range.start <= last.end
+            {
+                last.end = last.end.max(range.end);
+                continue;
+            }
+            merged.push(range);
+        }
+        let mut out = Vec::with_capacity(end - start);
+        let mut cursor = start;
+        for range in merged {
+            if range.start > cursor {
+                out.extend_from_slice(&self.doc.input[cursor..range.start]);
+            }
+            cursor = cursor.max(range.end);
+        }
+        if cursor < end {
+            out.extend_from_slice(&self.doc.input[cursor..end]);
+        }
+        String::from_utf8(out).expect("Document input is valid UTF-8")
     }
 }
 
@@ -376,16 +667,6 @@ fn format_number(value: f64) -> String {
         return if value > 0.0 { "inf" } else { "-inf" }.to_string();
     }
     format!("{value:?}")
-}
-
-/// Text content of one match record: subtree text for elements, the decoded
-/// node for text records, nothing for attributes.
-pub(crate) fn record_text<'a>(doc: &'a Document<'_>, record: &MatchRecord) -> Option<Cow<'a, str>> {
-    match record.kind {
-        MatchKind::Element => Some(Cow::Owned(crate::access::text_content(doc, record.node))),
-        MatchKind::Text => Some(doc.text(record.node)),
-        MatchKind::Attr => None,
-    }
 }
 
 /// Attributes of one element match record, deduplicated first-wins.  `None` for

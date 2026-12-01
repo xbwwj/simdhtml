@@ -39,4 +39,17 @@ pub enum XPathError {
     TooComplex,
 }
 
+/// Why a parsel-style `drop()` could not remove a node.
+#[derive(Clone, Debug, Eq, Error, PartialEq)]
+pub enum DropError {
+    /// The selector points at text or an attribute, not an element.
+    #[error("the node you're trying to drop has no root (a pseudo-element or string was selected)")]
+    PseudoElement,
+    /// The node is the document element, or has already been dropped.
+    #[error(
+        "the node you're trying to remove has no parent (a root element or an already dropped node)"
+    )]
+    Root,
+}
+
 pub type Result<T, E = Error> = ::core::result::Result<T, E>;

@@ -5,16 +5,27 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use encoding_rs::Encoding;
+use pyo3::create_exception;
 use pyo3::exceptions::{
-    PyAttributeError, PyIndexError, PyNotImplementedError, PyTypeError, PyValueError,
+    PyAttributeError, PyException, PyIndexError, PyNotImplementedError, PyTypeError, PyValueError,
 };
 use pyo3::prelude::*;
 use pyo3::types::{
     PyAny, PyAnyMethods, PyByteArray, PyBytes, PyDict, PyList, PySlice, PySliceMethods,
 };
 use simdhtml::character_reference::decode_character_references;
+use simdhtml::document::id::NodeId;
+use simdhtml::document::node::NodeKind;
 use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
+use simdsel::DropError;
 use simdsel::prelude::{Error, Selector};
+
+create_exception!(_simdsel, CannotRemoveElementWithoutRoot, PyException);
+create_exception!(
+    _simdsel,
+    CannotDropElementWithoutParent,
+    CannotRemoveElementWithoutRoot
+);
 
 /// parsel's default XPath namespace map (EXSLT), reported by `.namespaces`.
 const DEFAULT_NAMESPACES: [(&str, &str); 2] = [
@@ -29,6 +40,166 @@ enum Item {
     Element(Selector<'static>),
     /// A string: an XPath text node, attribute value, or scalar result.
     Text(String),
+}
+
+/// Low-level, bs4-oriented node handle.
+///
+/// `Node` is the Rust side of the `simdsel.bs4` facade: it owns one root and
+/// exposes navigation, selection and deletion.  The Python `Tag` /
+/// `NavigableString` classes hold these handles.
+#[pyclass(name = "Node", module = "simdsel._simdsel", unsendable)]
+#[derive(Clone)]
+pub struct PyNode {
+    selector: Selector<'static>,
+}
+
+impl PyNode {
+    fn id(&self) -> NodeId {
+        self.selector.node_id().unwrap_or(NodeId::ROOT)
+    }
+
+    fn wrap(selector: Selector<'static>) -> Self {
+        Self { selector }
+    }
+}
+
+#[pymethods]
+impl PyNode {
+    /// Parses `text` into a node tree.
+    #[staticmethod]
+    #[pyo3(signature = (text, mode=None))]
+    fn parse(text: &str, mode: Option<&str>) -> PyResult<Self> {
+        let repair = repair_mode(mode)?;
+        let selector = Selector::from_vec_with(
+            text.as_bytes().to_vec(),
+            ParseOptions {
+                repair,
+                encoding: EncodingMode::Utf8,
+            },
+        )
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        Ok(Self { selector })
+    }
+
+    /// One of `"document"`, `"element"`, `"text"`, `"comment"`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.selector.doc().node(self.id()).kind() {
+            NodeKind::Document => "document",
+            NodeKind::Element => "element",
+            NodeKind::Text => "text",
+            NodeKind::Comment => "comment",
+        }
+    }
+
+    /// Lowercased element name, or `None` for text/comment nodes.
+    #[getter]
+    fn name(&self) -> Option<String> {
+        let node = self.selector.doc().node(self.id());
+        node.is_element().then(|| {
+            self.selector
+                .doc()
+                .tag_name_lower(node.tag_token())
+                .into_owned()
+        })
+    }
+
+    /// Attributes as ordered `(name, value)` pairs.
+    #[getter]
+    fn attrs(&self) -> Vec<(String, String)> {
+        self.selector.attrib().unwrap_or_default()
+    }
+
+    /// Subtree text content.
+    #[getter]
+    fn text(&self) -> String {
+        self.selector
+            .text()
+            .map(Cow::into_owned)
+            .unwrap_or_default()
+    }
+
+    /// Source HTML, with dropped subtrees excised.
+    #[getter]
+    fn html(&self) -> String {
+        self.selector.get().map(Cow::into_owned).unwrap_or_default()
+    }
+
+    /// Stable node id within the shared document.
+    #[getter]
+    fn node_id(&self) -> u32 {
+        self.id().get()
+    }
+
+    #[getter]
+    fn is_detached(&self) -> bool {
+        self.selector.is_detached(self.id())
+    }
+
+    #[getter]
+    fn parent(&self) -> Option<PyNode> {
+        let doc = self.selector.doc();
+        let id = self.id();
+        if self.selector.is_detached(id) {
+            return None;
+        }
+        let parent = doc.node(id).parent();
+        if parent == NodeId::NONE || parent == NodeId::ROOT {
+            return None;
+        }
+        Some(PyNode::wrap(self.selector.at(parent)))
+    }
+
+    #[getter]
+    fn first_child(&self) -> Option<PyNode> {
+        let child = self.selector.doc().node(self.id()).first_child();
+        (child != NodeId::NONE).then(|| PyNode::wrap(self.selector.at(child)))
+    }
+
+    #[getter]
+    fn next_sibling(&self) -> Option<PyNode> {
+        if self.selector.is_detached(self.id()) {
+            return None;
+        }
+        let next = self.selector.doc().node(self.id()).next_sibling();
+        (next != NodeId::NONE).then(|| PyNode::wrap(self.selector.at(next)))
+    }
+
+    /// Direct children in document order.
+    fn children(&self) -> Vec<PyNode> {
+        let doc = self.selector.doc();
+        let mut out = Vec::new();
+        let mut child = doc.node(self.id()).first_child();
+        while child != NodeId::NONE {
+            out.push(PyNode::wrap(self.selector.at(child)));
+            child = doc.node(child).next_sibling();
+        }
+        out
+    }
+
+    /// CSS selection inside this node (descendants, not self).
+    fn select(&self, query: &str) -> PyResult<Vec<PyNode>> {
+        let selected = self.selector.css(query).map_err(to_py_err)?;
+        Ok(selected.split().into_iter().map(PyNode::wrap).collect())
+    }
+
+    fn select_one(&self, query: &str) -> PyResult<Option<PyNode>> {
+        Ok(self.select(query)?.into_iter().next())
+    }
+
+    /// Removes this node and its subtree from the document.
+    fn decompose(&self) -> PyResult<()> {
+        self.selector.drop().map_err(drop_err)
+    }
+
+    /// Removes this node from the document and returns it.
+    ///
+    /// Reinsertion is not implemented in this prototype; the handle still
+    /// points at the detached source.
+    fn extract(&self) -> PyResult<PyNode> {
+        self.selector.drop().map_err(drop_err)?;
+        Ok(self.clone())
+    }
 }
 
 /// A parsel-shaped selector over one HTML document or one result.
@@ -545,14 +716,19 @@ impl PySelector {
             .or(default))
     }
 
-    /// Not supported: documents are immutable.
+    /// Removes the matched element and its subtree from the document.
     ///
     /// Raises:
-    ///     NotImplementedError: Always.
-    fn drop(&mut self) -> PyResult<()> {
-        Err(PyNotImplementedError::new_err(
-            "simdsel documents are immutable: drop() is not supported",
-        ))
+    ///     CannotRemoveElementWithoutRoot: If the item is a string / pseudo-element.
+    ///     CannotDropElementWithoutParent: If the item is the root element or
+    ///         has already been dropped.
+    fn drop(&self) -> PyResult<()> {
+        match &self.item {
+            Item::Text(_) => Err(CannotRemoveElementWithoutRoot::new_err(
+                "The node you're trying to drop has no root, are you trying to drop a pseudo-element?",
+            )),
+            Item::Element(selector) => selector.drop().map_err(drop_err),
+        }
     }
 
     fn __bool__(&self) -> bool {
@@ -826,14 +1002,17 @@ impl PySelectorList {
         Ok(default)
     }
 
-    /// Not supported: documents are immutable.
+    /// Removes every matched element and its subtree from the document.
     ///
     /// Raises:
-    ///     NotImplementedError: Always.
-    fn drop(&mut self) -> PyResult<()> {
-        Err(PyNotImplementedError::new_err(
-            "simdsel documents are immutable: drop() is not supported",
-        ))
+    ///     CannotRemoveElementWithoutRoot: If an item is a string / pseudo-element.
+    ///     CannotDropElementWithoutParent: If an item is the root element or
+    ///         has already been dropped.
+    fn drop(&self) -> PyResult<()> {
+        for item in &self.items {
+            item.drop()?;
+        }
+        Ok(())
     }
 
     fn __bool__(&self) -> bool {
@@ -1048,6 +1227,13 @@ fn keep_lt_amp_entities(text: &str) -> String {
     out
 }
 
+fn drop_err(error: DropError) -> PyErr {
+    match error {
+        DropError::PseudoElement => CannotRemoveElementWithoutRoot::new_err(error.to_string()),
+        DropError::Root => CannotDropElementWithoutParent::new_err(error.to_string()),
+    }
+}
+
 fn to_py_err(error: Error) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
@@ -1059,8 +1245,17 @@ fn xpath_err(error: Error, query: &str) -> PyErr {
 /// Python extension module `simdsel._simdsel`.
 #[pymodule]
 fn _simdsel(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyNode>()?;
     m.add_class::<PySelector>()?;
     m.add_class::<PySelectorList>()?;
+    m.add(
+        "CannotRemoveElementWithoutRoot",
+        m.py().get_type::<CannotRemoveElementWithoutRoot>(),
+    )?;
+    m.add(
+        "CannotDropElementWithoutParent",
+        m.py().get_type::<CannotDropElementWithoutParent>(),
+    )?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }
