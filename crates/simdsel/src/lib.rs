@@ -98,6 +98,7 @@ mod record;
 
 pub mod error;
 pub mod facade;
+pub mod mutable;
 pub mod xpath;
 
 /// Result projections for [`Selector::css_as`](crate::Selector::css_as).

@@ -53,7 +53,30 @@ pub struct Document<'a> {
     pub(crate) extra_tag_elements: Vec<(TagId, NodeId)>,
 }
 
-impl Document<'_> {
+impl<'a> Document<'a> {
+    /// Builds a document from already prepared tape/table data.
+    ///
+    /// Used by the mutable backend to query a rebuilt snapshot; the parser
+    /// itself goes through [`Document::parse_with`].
+    pub fn from_parts(
+        input: Cow<'a, [u8]>,
+        nodes: NodeTape,
+        tags: TagTable,
+        attrs: AttrTable,
+    ) -> Self {
+        Self {
+            input,
+            encoding: encoding_rs::UTF_8,
+            had_encoding_errors: false,
+            nodes,
+            tags,
+            attrs,
+            flags: DocumentFlags::default(),
+            diagnostics: Vec::new(),
+            extra_tag_elements: Vec::new(),
+        }
+    }
+
     /// The second and later elements created from one start-tag token, as
     /// `(token, node)`; repairing markup can produce them.
     pub fn extra_tag_elements(&self) -> &[(TagId, NodeId)] {
