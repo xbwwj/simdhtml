@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use simdhtml::document::{NONE, Document};
+use simdhtml::document::{Document, NONE};
 
 use crate::access::{attr_name, attr_value};
 
@@ -113,11 +113,7 @@ impl NodeRef {
         match self.kind {
             RefKind::Element => {
                 let tag = doc.node(self.id).tag_token();
-                if tag == NONE {
-                    ""
-                } else {
-                    doc.tag_name(tag)
-                }
+                if tag == NONE { "" } else { doc.tag_name(tag) }
             }
             RefKind::Attribute => std::str::from_utf8(attr_name(doc, self.attr))
                 .expect("Document input is valid UTF-8"),

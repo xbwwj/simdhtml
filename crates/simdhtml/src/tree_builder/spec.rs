@@ -1,7 +1,7 @@
+use super::tag_sets::*;
 use super::*;
 use crate::document::flags::{Diagnostic, DiagnosticKind};
 use crate::document::namespace::Namespace;
-use super::tag_sets::*;
 
 /// Insertion modes, named as in the specification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -602,11 +602,7 @@ fn build_without_repair(
         let name_end = name_start + tokens.tag_name_len[ti] as usize;
         let name = &input[name_start..name_end];
         if matches!(token.kind, TagKind::Start) {
-            builder.start_tag(
-                tag,
-                span.clone(),
-                super::raw_mode_namespace(name),
-            );
+            builder.start_tag(tag, span.clone(), super::raw_mode_namespace(name));
             if SpecTree::is_void(name) {
                 builder.pop_open_element(span.end..span.end, false);
             } else {
@@ -3776,9 +3772,7 @@ impl SpecTree<'_> {
                     Name::Token(tag) if clone.is_some() => {
                         builder.insert_element(tag, node.span.clone(), node.ns)
                     }
-                    Name::Token(tag) => {
-                        builder.start_tag(tag, node.span.clone(), node.ns)
-                    }
+                    Name::Token(tag) => builder.start_tag(tag, node.span.clone(), node.ns),
                     Name::Implied(name) => {
                         builder.insert_implied_element(name, node.span.clone(), node.ns)
                     }

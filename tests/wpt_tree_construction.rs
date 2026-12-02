@@ -42,10 +42,10 @@ use std::fs;
 use std::path::Path;
 
 use simdhtml::character_reference::decode_character_references;
-use simdhtml::document::{NONE, ROOT, Document};
 use simdhtml::document::namespace::Namespace;
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::text::{normalize_newlines, replace_nulls};
+use simdhtml::document::{Document, NONE, ROOT};
 use simdhtml::error::ParseError;
 use simdhtml::parse::{ParseOptions, RepairMode};
 

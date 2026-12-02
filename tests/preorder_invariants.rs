@@ -11,8 +11,8 @@
 //! cargo test -p simdhtml-tests --features quick --test preorder_invariants -- --ignored
 //! ```
 
-use simdhtml::document::{NONE, Document};
 use simdhtml::document::node::NodeKind;
+use simdhtml::document::{Document, NONE};
 use simdhtml::parse::{ParseOptions, RepairMode};
 use simdhtml_data::{Dataset, SamplePolicy};
 

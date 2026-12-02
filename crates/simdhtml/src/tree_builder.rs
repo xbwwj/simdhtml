@@ -1,12 +1,12 @@
 use std::ops::Range;
 
 use crate::document::Document;
-use crate::document::{NONE, ROOT};
 use crate::document::attr::AttrTable;
 use crate::document::flags::{DiagnosticKind, DocumentFlags};
 use crate::document::namespace::Namespace;
 use crate::document::tag::TagTable;
 use crate::document::tape::{NodeRecordInit, NodeTape};
+use crate::document::{NONE, ROOT};
 use crate::markup::MarkupFlags;
 use crate::parse::RepairMode;
 
