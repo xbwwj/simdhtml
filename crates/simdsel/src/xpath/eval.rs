@@ -2,6 +2,8 @@ use super::XPathError;
 use super::ast::{Axis, BinOp, Expr, Func, NodeTest, Path, Step};
 use super::value::{NodeRef, RefKind, Value};
 use crate::access::{attr_name, attr_range};
+use crate::bitset::BitSet;
+use crate::mask::tag_code_mask;
 
 /// Last id of the text run starting at `id`, or `None` for a single node.
 /// Adjacent text siblings are one node in the XPath data model and are
@@ -177,27 +179,18 @@ impl Evaluator<'_, '_> {
         if code == 0 {
             return Ok(None);
         }
-        let mut ids: Vec<NodeId> = self
-            .doc
-            .tags
-            .element
-            .iter()
-            .enumerate()
-            .filter_map(|(tag, &element)| {
-                (element != NodeId::NONE && self.doc.tags.code[tag] == code).then_some(element)
-            })
-            .collect();
+        // One mask scan over the tag-code column instead of a per-token walk;
+        // `iter_set` is already in document order and without duplicates.
+        let mut mask = BitSet::new(self.doc.nodes.len());
+        tag_code_mask(self.doc, code, &mut mask);
         // Cloned elements share their start tag's token, so they are not in
         // `tags.element`; the adoption agency can create them.
-        ids.extend(
-            self.doc
-                .extra_tag_elements()
-                .iter()
-                .filter(|(tag, _)| self.doc.tags.code[tag.index()] == code)
-                .map(|&(_, node)| node),
-        );
-        ids.sort_unstable();
-        ids.dedup();
+        for &(tag, node) in self.doc.extra_tag_elements() {
+            if self.doc.tags.code[tag.index()] == code {
+                mask.set(node);
+            }
+        }
+        let ids: Vec<NodeId> = mask.iter_set().collect();
 
         let mut out = Vec::new();
         for ctx in contexts {

@@ -94,6 +94,7 @@
 mod access;
 mod bitset;
 mod css;
+mod mask;
 mod record;
 
 pub mod error;
