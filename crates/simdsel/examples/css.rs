@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     </div>
 </body></html>"#;
 
-    let root = Selector::from_text(html)?;
+    let root = Document::from_text(html)?;
 
     let titles = root.css(".item .title::text")?;
     let links = root.css(".item a.link::attr(href)")?;

@@ -1067,7 +1067,7 @@ impl<'a> Eval<'a> {
                         kind: MatchKind::Attr,
                         span: span.clone(),
                         outer_end: span.end,
-                        attr: Some(span),
+                        attr: Some(attr),
                     });
                 }
             }
@@ -1107,19 +1107,6 @@ fn complex_has_scope(complex: &Complex) -> bool {
             _ => false,
         })
     })
-}
-
-/// The document's root element (first element child of the document node).
-pub fn root_element(doc: &Document<'_>) -> Option<u32> {
-    let mut child = doc.node(ROOT).first_child();
-    while child != NONE {
-        let node = doc.node(child);
-        if node.is_element() {
-            return Some(child);
-        }
-        child = node.next_sibling();
-    }
-    None
 }
 
 fn element_record(doc: &Document<'_>, id: u32) -> MatchRecord {

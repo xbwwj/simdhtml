@@ -13,8 +13,8 @@ const HTML: &str = r#"\
 </div>
 </body></html>"#;
 
-fn root(input: &str) -> Selector<'_> {
-    Selector::from_text(input).expect("valid HTML")
+fn root(input: &str) -> Document<'_> {
+    Document::from_text(input).expect("valid HTML")
 }
 
 #[test]
@@ -90,8 +90,8 @@ fn projection_gat_modes() {
 fn selector_owns_its_document() {
     // Owned bytes: the selector stays valid after the buffer that produced it
     // is gone, which is what a crawl step needs.
-    fn build(body: Vec<u8>) -> Selector<'static> {
-        Selector::new(Document::parse_owned(body).expect("parse"))
+    fn build(body: Vec<u8>) -> Document<'static> {
+        Document::parse_owned(body).expect("parse")
     }
     let owned = build(b"<div class=item><a href=/x>hi</a></div>".to_vec());
     assert_eq!(
@@ -99,16 +99,14 @@ fn selector_owns_its_document() {
         Some("/x".into())
     );
 
-    // `From<Document>` is the same as `Selector::new`.
     let html = String::from("<p class=x>hi</p>");
     let doc = Document::parse(html.as_bytes()).expect("parse");
-    let from: Selector<'_> = doc.into();
-    assert_eq!(from.css("p::text").unwrap().get(), Some("hi".into()));
+    assert_eq!(doc.css("p::text").unwrap().get(), Some("hi".into()));
 
     // `from_bytes` sniffs the encoding, `from_text` treats the input as UTF-8.
     let bytes = b"<meta charset=windows-1252><p class=x>caf\xE9</p>";
     assert_eq!(
-        Selector::from_bytes(bytes)
+        Document::from_bytes(bytes)
             .unwrap()
             .css("p::text")
             .unwrap()
@@ -119,7 +117,7 @@ fn selector_owns_its_document() {
 
 #[test]
 fn split_shares_the_document() {
-    let items = Selector::from_text(HTML)
+    let items = Document::from_text(HTML)
         .unwrap()
         .css(".item")
         .unwrap()
@@ -140,11 +138,11 @@ fn split_shares_the_document() {
 fn owned_entries_are_lifetime_free() {
     // The selectors take the buffer over, so they can outlive the caller that
     // produced it (this is what a fetch-then-extract function returns).
-    fn fetch_bytes(body: Vec<u8>) -> Selector<'static> {
-        Selector::from_vec(body).expect("parse")
+    fn fetch_bytes(body: Vec<u8>) -> Document<'static> {
+        Document::from_vec(body).expect("parse")
     }
-    fn fetch_text(html: String) -> Selector<'static> {
-        Selector::from_string(html).expect("parse")
+    fn fetch_text(html: String) -> Document<'static> {
+        Document::from_string(html).expect("parse")
     }
 
     // `from_vec` sniffs, so a declared legacy charset is honoured.
@@ -161,7 +159,7 @@ fn owned_entries_are_lifetime_free() {
     assert_eq!(decoded.css("p::text").unwrap().get(), Some("café".into()));
 
     // Options still apply to owned input.
-    let spec = Selector::from_vec_with(
+    let spec = Document::from_vec_with(
         b"<p>x".to_vec(),
         ParseOptions {
             repair: RepairMode::Spec,
@@ -170,4 +168,17 @@ fn owned_entries_are_lifetime_free() {
     )
     .unwrap();
     assert_eq!(spec.css("html").unwrap().len(), 1);
+}
+
+#[test]
+fn compiled_selector_and_node_handle() {
+    let doc = Document::from_text("<div><p>a</p><p>b</p></div>").unwrap();
+    let selector = Selector::parse("p").unwrap();
+
+    assert_eq!(selector.select(&doc).unwrap().len(), 2);
+
+    let first = doc.css("p").unwrap().first().unwrap();
+    assert_eq!(first.text(), "a");
+    assert_eq!(first.parent().unwrap().name().as_deref(), Some("div"));
+    assert_eq!(first.selection().css("b").unwrap().len(), 0);
 }

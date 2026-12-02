@@ -12,7 +12,7 @@
 use simdhtml::document::Document;
 use simdhtml_bench::Dataset;
 use simdhtml_bench::harness::{Args, Engine, Report};
-use simdsel::prelude::Selector;
+use simdsel::Document as SelDocument;
 
 fn main() {
     let args = Args::parse();
@@ -28,7 +28,7 @@ fn main() {
             func: Box::new(move |doc, bytes, t| {
                 let parsed = Document::parse(bytes).expect("parse");
                 t.lap();
-                let selector = Selector::new(parsed);
+                let selector = SelDocument::new(parsed);
                 let mut matches = 0usize;
                 if doc.queries.is_empty() {
                     for (_, queries) in &sets {

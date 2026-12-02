@@ -1,22 +1,22 @@
 //! Result projections for CSS selectors.
 //!
 //! A projection turns a selector's match mask into a value without going through
-//! a generic result set.  [`Count`] answers a query without materializing
+//! a generic result set. [`Count`] answers a query without materializing
 //! records, [`Html`] returns the same strings as
-//! [`getall`](crate::Selector::getall), and [`Texts`] returns text contents.
+//! [`getall`](crate::Selection::getall), and [`Texts`] returns text contents.
 //!
 //! ```
-//! use simdsel::{Count, Selector, Texts};
+//! use simdsel::{Count, Document, Texts};
 //!
-//! let sel = Selector::from_text("<p>a</p><p>b</p>")?;
+//! let doc = Document::from_text("<p>a</p><p>b</p>")?;
 //!
-//! assert_eq!(sel.css_as::<Count>("p")?, 2);
-//! assert_eq!(sel.css_as::<Texts>("p::text")?, vec!["a", "b"]);
+//! assert_eq!(doc.css_as::<Count>("p")?, 2);
+//! assert_eq!(doc.css_as::<Texts>("p::text")?, vec!["a", "b"]);
 //! # Ok::<(), simdsel::Error>(())
 //! ```
 //!
 //! Borrowed outputs point into the document input, so they live as long as the
-//! selector they were requested from.
+//! document they were requested from.
 
 use std::borrow::Cow;
 
@@ -34,7 +34,7 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// How [`Selector::css_as`](crate::Selector::css_as) materializes matches.
+/// How [`Document::css_as`](crate::Document::css_as) materializes matches.
 ///
 /// This trait is sealed: [`Count`], [`Html`] and [`Texts`] are the projections
 /// a query can be evaluated as.
@@ -116,8 +116,8 @@ impl Projection for Texts {
                 MatchKind::Element => Cow::Owned(crate::access::text_content(doc, record.node)),
                 MatchKind::Text => doc.text(record.node),
                 MatchKind::Attr => {
-                    let span = record.attr.as_ref().expect("attr record");
-                    crate::access::attr_value_span(doc, span)
+                    let attr = record.attr.expect("attr record");
+                    crate::access::attr_value(doc, attr)
                 }
             })
             .collect())

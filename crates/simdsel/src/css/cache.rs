@@ -18,7 +18,7 @@ pub(super) struct ChildIndex {
 /// Document-derived query cache: tag/attribute/compound masks and a child index.
 /// It never borrows or owns the document, so it is only valid for the document
 /// it was built from.  The one-shot API creates a throwaway one per call;
-/// [`crate::facade::Selector`] shares one across a selector chain.
+/// [`crate::Document`] shares one across all selections from that document.
 #[derive(Debug, Default)]
 pub struct QueryCache {
     /// Nodes dropped from the document; the child index skips them so

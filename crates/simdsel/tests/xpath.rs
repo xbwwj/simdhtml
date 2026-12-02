@@ -23,14 +23,14 @@ fn doc(html: &str) -> Document<'_> {
 fn values(doc: &Document<'_>, expr: &str) -> Vec<String> {
     let path = XPath::new(expr).unwrap_or_else(|error| panic!("{expr}: {error}"));
     match path
-        .eval(doc)
+        .eval(doc.raw())
         .unwrap_or_else(|error| panic!("{expr}: {error}"))
     {
         Value::Nodes(nodes) => nodes
             .iter()
             .map(|node| match node.kind() {
-                RefKind::Element => node.name(doc).to_owned(),
-                _ => node.string_value(doc).into_owned(),
+                RefKind::Element => node.name(doc.raw()).to_owned(),
+                _ => node.string_value(doc.raw()).into_owned(),
             })
             .collect(),
         Value::Number(number) => vec![format!("{number}")],
@@ -85,14 +85,18 @@ fn paths_and_predicates() {
 #[test]
 fn attribute_nodes_expose_index_and_value() {
     let document = doc(PAGE);
-    let Value::Nodes(nodes) = XPath::new("//div/@id").unwrap().eval(&document).unwrap() else {
+    let Value::Nodes(nodes) = XPath::new("//div/@id")
+        .unwrap()
+        .eval(document.raw())
+        .unwrap()
+    else {
         panic!("expected nodes");
     };
 
     assert_eq!(nodes.len(), 2);
     assert_eq!(nodes[0].kind(), RefKind::Attribute);
-    assert_eq!(nodes[0].string_value(&document), "a");
-    assert_eq!(nodes[0].name(&document), "id");
+    assert_eq!(nodes[0].string_value(document.raw()), "a");
+    assert_eq!(nodes[0].name(document.raw()), "id");
     assert_eq!(nodes[0].node_id(), nodes[0].node_id()); // owning element id
     assert!(nodes[0].attr_index().is_some());
 }

@@ -1,14 +1,14 @@
-//! CSS selector semantics through the public [`Selector`] API.
+//! CSS selector semantics through the public [`Document`]/[`Selection`] API.
 //!
 //! These are fast guards for the generic cases. Parsel compatibility is covered
 //! by the Python suite, and the engine-specific invariants (SIMD tag masks,
 //! positional budget) stay in `simdsel::css`.
 
 use simdhtml::parse::{ParseOptions, RepairMode};
-use simdsel::Selector;
+use simdsel::prelude::*;
 
-fn selector(html: &str) -> Selector<'_> {
-    Selector::from_bytes_with(
+fn selector(html: &str) -> Document<'_> {
+    Document::from_bytes_with(
         html.as_bytes(),
         ParseOptions {
             repair: RepairMode::Spec,
@@ -18,7 +18,7 @@ fn selector(html: &str) -> Selector<'_> {
     .unwrap()
 }
 
-fn css<'a>(html: &'a str, query: &str) -> Selector<'a> {
+fn css<'a>(html: &'a str, query: &str) -> Selection<'a> {
     selector(html).css(query).unwrap()
 }
 

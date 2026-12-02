@@ -17,7 +17,7 @@ use simdhtml::document::Document;
 use simdhtml::parse::{ParseOptions, RepairMode};
 use simdhtml_bench::harness::{Args, Engine, Report};
 use simdhtml_bench::{Dataset, Doc};
-use simdsel::prelude::Selector;
+use simdsel::Document as SelDocument;
 
 fn queries_for<'a>(doc: &'a Doc, sets: &'a [(String, Vec<String>)]) -> Vec<&'a str> {
     if doc.queries.is_empty() {
@@ -75,7 +75,7 @@ fn main() {
                     )
                     .expect("parse");
                     t.lap();
-                    let selector = Selector::new(parsed);
+                    let selector = SelDocument::new(parsed);
                     let mut matches = 0usize;
                     for query in queries_for(doc, &sets) {
                         matches = matches.wrapping_add(selector.css_count(query).expect("select"));

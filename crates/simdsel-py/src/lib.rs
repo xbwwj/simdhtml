@@ -1,6 +1,5 @@
 //! PyO3 binding for simdsel: a parsel-shaped `Selector`.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -15,10 +14,10 @@ use pyo3::types::{
 };
 use simdhtml::character_reference::decode_character_references;
 use simdhtml::document::node::NodeKind;
-use simdhtml::document::{NONE, ROOT};
 use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
 use simdsel::DropError;
-use simdsel::prelude::{Error, Selector};
+use simdsel::RefKind;
+use simdsel::prelude::{Document, Error, Node};
 
 create_exception!(_simdsel, CannotRemoveElementWithoutRoot, PyException);
 create_exception!(
@@ -36,30 +35,26 @@ const DEFAULT_NAMESPACES: [(&str, &str); 2] = [
 /// One result item.
 #[derive(Clone)]
 enum Item {
-    /// An element (from `css()` or an XPath node-set).
-    Element(Selector<'static>),
+    /// An element node (from `css()` or an XPath node-set).
+    Element(Node<'static>),
     /// A string: an XPath text node, attribute value, or scalar result.
     Text(String),
 }
 
 /// Low-level, bs4-oriented node handle.
 ///
-/// `Node` owns a selector over one parsed document and exposes navigation,
-/// selection and deletion.  The Python `simdsel.bs4` facade is a read-only
+/// `Node` owns a document and a node reference, and exposes navigation,
+/// selection and deletion. The Python `simdsel.bs4` facade is a read-only
 /// subset built on top of it.
 #[pyclass(name = "Node", module = "simdsel._simdsel", unsendable)]
 #[derive(Clone)]
 pub struct PyNode {
-    selector: Selector<'static>,
+    node: Node<'static>,
 }
 
 impl PyNode {
-    fn id(&self) -> u32 {
-        self.selector.node_id().unwrap_or(ROOT)
-    }
-
-    fn wrap(selector: Selector<'static>) -> Self {
-        Self { selector }
+    fn wrap(node: Node<'static>) -> Self {
+        Self { node }
     }
 }
 
@@ -70,7 +65,7 @@ impl PyNode {
     #[pyo3(signature = (text, mode=None))]
     fn parse(text: &str, mode: Option<&str>) -> PyResult<Self> {
         let repair = repair_mode(mode)?;
-        let selector = Selector::from_vec_with(
+        let doc = Document::parse_owned_with(
             text.as_bytes().to_vec(),
             ParseOptions {
                 repair,
@@ -78,13 +73,14 @@ impl PyNode {
             },
         )
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        Ok(Self { selector })
+        Ok(Self { node: doc.root() })
     }
 
     /// One of `"document"`, `"element"`, `"text"`, `"comment"`.
     #[getter]
     fn kind(&self) -> &'static str {
-        match self.selector.doc().node(self.id()).kind() {
+        let raw = self.node.document().raw();
+        match raw.node(self.node.node_id()).kind() {
             NodeKind::Document => "document",
             NodeKind::Element => "element",
             NodeKind::Text => "text",
@@ -95,92 +91,62 @@ impl PyNode {
     /// Lowercased element name, or `None` for text/comment nodes.
     #[getter]
     fn name(&self) -> Option<String> {
-        let node = self.selector.doc().node(self.id());
-        node.is_element().then(|| {
-            self.selector
-                .doc()
-                .tag_name_lower(node.tag_token())
-                .into_owned()
-        })
+        self.node.name().map(|name| name.into_owned())
     }
 
     /// Attributes as ordered `(name, value)` pairs.
     #[getter]
     fn attrs(&self) -> Vec<(String, String)> {
-        self.selector.attrib().unwrap_or_default()
+        self.node.attrs()
     }
 
     /// Subtree text content.
     #[getter]
     fn text(&self) -> String {
-        self.selector
-            .text()
-            .map(Cow::into_owned)
-            .unwrap_or_default()
+        self.node.text().into_owned()
     }
 
     /// Source HTML, with dropped subtrees excised.
     #[getter]
     fn html(&self) -> String {
-        self.selector.get().map(Cow::into_owned).unwrap_or_default()
+        self.node.html()
     }
 
     /// Stable node id within the shared document.
     #[getter]
     fn node_id(&self) -> u32 {
-        self.id()
+        self.node.node_id()
     }
 
     #[getter]
     fn is_detached(&self) -> bool {
-        self.selector.is_detached(self.id())
+        self.node.is_detached()
     }
 
     #[getter]
     fn parent(&self) -> Option<PyNode> {
-        let doc = self.selector.doc();
-        let id = self.id();
-        if self.selector.is_detached(id) {
-            return None;
-        }
-        let parent = doc.node(id).parent();
-        if parent == NONE || parent == ROOT {
-            return None;
-        }
-        Some(PyNode::wrap(self.selector.at(parent)))
+        self.node.parent().map(PyNode::wrap)
     }
 
     #[getter]
     fn first_child(&self) -> Option<PyNode> {
-        let child = self.selector.doc().node(self.id()).first_child();
-        (child != NONE).then(|| PyNode::wrap(self.selector.at(child)))
+        self.node.first_child().map(PyNode::wrap)
     }
 
     #[getter]
     fn next_sibling(&self) -> Option<PyNode> {
-        if self.selector.is_detached(self.id()) {
-            return None;
-        }
-        let next = self.selector.doc().node(self.id()).next_sibling();
-        (next != NONE).then(|| PyNode::wrap(self.selector.at(next)))
+        self.node.next_sibling().map(PyNode::wrap)
     }
 
     /// Direct children in document order.
     fn children(&self) -> Vec<PyNode> {
-        let doc = self.selector.doc();
-        let mut out = Vec::new();
-        let mut child = doc.node(self.id()).first_child();
-        while child != NONE {
-            out.push(PyNode::wrap(self.selector.at(child)));
-            child = doc.node(child).next_sibling();
-        }
-        out
+        self.node.children().into_iter().map(PyNode::wrap).collect()
     }
 
     /// CSS selection inside this node (descendants, not self).
     fn select(&self, query: &str) -> PyResult<Vec<PyNode>> {
-        let selected = self.selector.css(query).map_err(to_py_err)?;
-        Ok(selected.split().into_iter().map(PyNode::wrap).collect())
+        let selected = self.node.css(query).map_err(to_py_err)?;
+        Ok(selected.iter().map(PyNode::wrap).collect())
     }
 
     fn select_one(&self, query: &str) -> PyResult<Option<PyNode>> {
@@ -189,14 +155,14 @@ impl PyNode {
 
     /// Removes this node and its subtree from the document.
     fn decompose(&self) -> PyResult<()> {
-        self.selector.drop().map_err(drop_err)
+        self.node.drop().map_err(drop_err)
     }
 
     /// Removes this node from the document and returns it.
     ///
     /// The returned handle keeps its source; reinsertion is not implemented.
     fn extract(&self) -> PyResult<PyNode> {
-        self.selector.drop().map_err(drop_err)?;
+        self.node.drop().map_err(drop_err)?;
         Ok(self.clone())
     }
 }
@@ -277,13 +243,10 @@ fn default_namespaces() -> Rc<Vec<(String, String)>> {
 }
 
 impl PySelector {
-    /// A `::text` / `::attr()` result is a string in parsel, not an element:
-    /// `.attrib` raises and chained queries are empty.
-    fn wrap(&self, selector: Selector<'static>, expr: Option<String>) -> Self {
-        let item = if selector.is_text() {
-            Item::Text(selector.get().map(Cow::into_owned).unwrap_or_default())
-        } else {
-            Item::Element(selector)
+    fn item_from_node(&self, node: Node<'static>, expr: Option<String>) -> Self {
+        let item = match node.kind() {
+            RefKind::Element | RefKind::Document => Item::Element(node),
+            RefKind::Text | RefKind::Attribute => Item::Text(node.text().into_owned()),
         };
         Self {
             item,
@@ -294,32 +257,59 @@ impl PySelector {
         }
     }
 
-    fn spread(&self, selector: Selector<'static>, expr: Option<String>) -> Vec<Self> {
-        selector
-            .split()
-            .into_iter()
-            .map(|part| self.wrap(part, expr.clone()))
+    fn item_from_text(&self, value: String, expr: Option<String>) -> Self {
+        Self {
+            item: Item::Text(value),
+            base_url: self.base_url.clone(),
+            expr,
+            namespaces: Rc::clone(&self.namespaces),
+            type_name: "html",
+        }
+    }
+
+    fn spread(&self, selection: simdsel::Selection<'static>, expr: Option<String>) -> Vec<Self> {
+        if selection.is_text() {
+            return selection
+                .getall()
+                .into_iter()
+                .map(|value| self.item_from_text(value.into_owned(), expr.clone()))
+                .collect();
+        }
+        selection
+            .nodes()
+            .map(|node| {
+                let handle = selection.document().node(node);
+                self.item_from_node(handle, expr.clone())
+            })
             .collect()
     }
 
     fn value(&self) -> Option<String> {
         match &self.item {
-            Item::Element(selector) => selector.get().map(Cow::into_owned),
+            Item::Element(node) => Some(node.html()),
             Item::Text(value) => Some(value.clone()),
         }
     }
 
     fn text_value(&self) -> Option<String> {
         match &self.item {
-            Item::Element(selector) => selector.text().map(Cow::into_owned),
+            Item::Element(node) => Some(node.text().into_owned()),
             Item::Text(value) => Some(value.clone()),
         }
     }
 
     fn attrib_map(&self) -> PyResult<HashMap<String, String>> {
         match &self.item {
-            Item::Element(selector) => {
-                Ok(selector.attrib().unwrap_or_default().into_iter().collect())
+            Item::Element(node) => {
+                if node.kind() == RefKind::Document {
+                    let attrs = node
+                        .first_child()
+                        .map(|child| child.attrs())
+                        .unwrap_or_default();
+                    Ok(attrs.into_iter().collect())
+                } else {
+                    Ok(node.attrs().into_iter().collect())
+                }
             }
             // parsel reaches through to the lxml node, so a string result is an
             // `AttributeError` rather than an empty dict.
@@ -344,8 +334,8 @@ impl PySelector {
     /// matched node (the list level flattens across items).
     fn query_items(&self, query: &str) -> PyResult<Vec<PySelector>> {
         match &self.item {
-            Item::Element(selector) => {
-                let selected = selector.css(query).map_err(to_py_err)?;
+            Item::Element(node) => {
+                let selected = node.css(query).map_err(to_py_err)?;
                 Ok(self.spread(selected, self.expr.clone()))
             }
             // parsel re-parses a string selector's text as an HTML document;
@@ -357,10 +347,8 @@ impl PySelector {
     /// Runs `query` from every context node and returns the flattened items.
     fn xpath_items(&self, query: &str) -> PyResult<Vec<PySelector>> {
         match &self.item {
-            Item::Element(selector) => {
-                let selected = selector
-                    .xpath(query)
-                    .map_err(|error| xpath_err(error, query))?;
+            Item::Element(node) => {
+                let selected = node.xpath(query).map_err(|error| xpath_err(error, query))?;
                 Ok(self.spread(selected, Some(query.to_string())))
             }
             Item::Text(_) => Ok(Vec::new()),
@@ -483,10 +471,10 @@ impl PySelector {
             }
         };
 
-        let selector = Selector::from_vec_with(bytes, options)
+        let doc = Document::parse_owned_with(bytes, options)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
         Ok(Self {
-            item: Item::Element(selector),
+            item: Item::Element(doc.root()),
             base_url,
             expr: _expr,
             namespaces: namespace_map,
@@ -506,10 +494,10 @@ impl PySelector {
         bodies
             .into_iter()
             .map(|body| {
-                let selector = Selector::from_vec_with(body, ParseOptions::default())
+                let doc = Document::parse_owned_with(body, ParseOptions::default())
                     .map_err(|error| PyValueError::new_err(error.to_string()))?;
                 Ok(Self {
-                    item: Item::Element(selector),
+                    item: Item::Element(doc.root()),
                     base_url: None,
                     expr: None,
                     namespaces: default_namespaces(),

@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use simdhtml::character_reference::decode_character_references;
-use simdhtml::document::{NONE, Document};
 use simdhtml::document::text::replace_nulls;
+use simdhtml::document::{Document, NONE};
 
 /// Raw attribute-name bytes (not lowercased, not interned).
 pub(crate) fn attr_name<'a>(doc: &'a Document<'_>, attr: u32) -> &'a [u8] {
@@ -27,11 +27,6 @@ pub(crate) fn attr_value<'a>(doc: &'a Document<'_>, attr: u32) -> Cow<'a, str> {
     let start = doc.attrs.value_start[attr as usize] as usize;
     let end = start + doc.attrs.value_len[attr as usize] as usize;
     decode_span(doc, start..end)
-}
-
-/// Decodes a raw attribute value span.
-pub(crate) fn attr_value_span<'a>(doc: &'a Document<'_>, span: &Range<u32>) -> Cow<'a, str> {
-    decode_span(doc, span.start as usize..span.end as usize)
 }
 
 fn decode_span<'a>(doc: &'a Document<'_>, span: Range<usize>) -> Cow<'a, str> {

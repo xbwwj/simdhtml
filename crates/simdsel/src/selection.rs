@@ -1,0 +1,626 @@
+//! Result sets and node handles.
+
+use std::borrow::Cow;
+
+use simdhtml::document::node::NodeKind;
+use simdhtml::document::{Document as RawDocument, NONE, ROOT};
+
+use crate::access;
+use crate::css::ast::SelectorList;
+use crate::css::cache::QueryCache;
+use crate::css::select::{select_as_within_cache, select_within_cache};
+use crate::document::Document;
+use crate::error::{DropError, Result};
+use crate::projection::{Count, Projection};
+use crate::record::{MatchKind, MatchRecord};
+use crate::xpath::XPath;
+use crate::xpath::value::{NodeRef, RefKind, Value};
+
+/// One item in a [`Selection`].
+#[derive(Clone, Debug)]
+enum Item {
+    Node(NodeRef),
+    Text(String),
+}
+
+/// An ordered result set over one [`Document`].
+///
+/// A `Selection` is also the search scope for the next query: `css` and
+/// `xpath` search the descendants of its element nodes. The selected nodes
+/// themselves are not part of the next result unless `:scope` is used.
+#[derive(Clone, Debug)]
+pub struct Selection<'a> {
+    doc: Document<'a>,
+    items: Vec<Item>,
+}
+
+impl<'a> Selection<'a> {
+    pub(crate) fn empty(doc: Document<'a>) -> Self {
+        Self {
+            doc,
+            items: Vec::new(),
+        }
+    }
+
+    pub(crate) fn from_records(doc: Document<'a>, records: Vec<MatchRecord>) -> Self {
+        let items = records
+            .into_iter()
+            .map(|record| {
+                Item::Node(match record.kind {
+                    MatchKind::Element => NodeRef::element(record.node),
+                    MatchKind::Text => NodeRef::text(record.node),
+                    MatchKind::Attr => {
+                        NodeRef::attribute(record.node, record.attr.expect("attr record"))
+                    }
+                })
+            })
+            .collect();
+        Self { doc, items }
+    }
+
+    fn one(doc: Document<'a>, node: NodeRef) -> Self {
+        Self {
+            doc,
+            items: vec![Item::Node(node)],
+        }
+    }
+
+    /// The owning document.
+    pub fn document(&self) -> &Document<'a> {
+        &self.doc
+    }
+
+    /// The underlying simdhtml document.
+    pub fn raw(&self) -> &RawDocument<'a> {
+        self.doc.raw()
+    }
+
+    /// The result nodes, in document order.
+    pub fn nodes(&self) -> impl Iterator<Item = NodeRef> + '_ {
+        self.items.iter().filter_map(|item| match item {
+            Item::Node(node) => Some(*node),
+            Item::Text(_) => None,
+        })
+    }
+
+    /// Iterate over the node items as handles.
+    pub fn iter(&self) -> impl Iterator<Item = Node<'a>> + '_ {
+        self.nodes().map(|node| Node::new(self.doc.clone(), node))
+    }
+
+    /// First node item, as a handle.
+    pub fn first(&self) -> Option<Node<'a>> {
+        self.nodes()
+            .next()
+            .map(|node| Node::new(self.doc.clone(), node))
+    }
+
+    /// Whether every item is a string (an XPath scalar or a text/attribute
+    /// node), rather than an element.
+    pub fn is_text(&self) -> bool {
+        !self.items.is_empty()
+            && self.items.iter().all(|item| match item {
+                Item::Text(_) => true,
+                Item::Node(node) => node.kind() != RefKind::Element,
+            })
+    }
+
+    /// Number of items.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Whether the selection is empty.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// First item's serialized value.
+    ///
+    /// Elements return their original source slice; text and attribute nodes
+    /// return their decoded string value; XPath scalars return their formatted
+    /// value.
+    pub fn get(&self) -> Option<Cow<'_, str>> {
+        self.items.first().map(|item| self.item_value(item))
+    }
+
+    /// All items' serialized values.
+    pub fn getall(&self) -> Vec<Cow<'_, str>> {
+        self.items
+            .iter()
+            .map(|item| self.item_value(item))
+            .collect()
+    }
+
+    /// First item's text content.
+    pub fn text(&self) -> Option<Cow<'_, str>> {
+        self.items.first().map(|item| self.item_text(item))
+    }
+
+    /// All items' text contents.
+    pub fn texts(&self) -> Vec<Cow<'_, str>> {
+        self.items.iter().map(|item| self.item_text(item)).collect()
+    }
+
+    /// Attributes of the first element item.
+    pub fn attrib(&self) -> Option<Vec<(String, String)>> {
+        match self.items.first()? {
+            Item::Node(node) if node.kind() == RefKind::Element => {
+                Some(node_attrib(self.raw(), node.node_id()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The node id of the first item, or `None` for a scalar string.
+    pub fn node_id(&self) -> Option<u32> {
+        match self.items.first()? {
+            Item::Node(node) => Some(node.node_id()),
+            Item::Text(_) => None,
+        }
+    }
+
+    /// Whether `node` has been dropped from the document.
+    pub fn is_detached(&self, node: u32) -> bool {
+        self.doc.mutation().is_detached(node)
+    }
+
+    /// Split into one single-item selection per item.
+    pub fn split(&self) -> Vec<Self> {
+        self.items
+            .iter()
+            .map(|item| Self {
+                doc: self.doc.clone(),
+                items: vec![item.clone()],
+            })
+            .collect()
+    }
+
+    /// A one-node selection sharing this document.
+    pub fn at(&self, node: NodeRef) -> Self {
+        Self::one(self.doc.clone(), node)
+    }
+
+    /// One single-node selection.
+    pub fn from_node(node: Node<'a>) -> Self {
+        Self::one(node.document().clone(), node.node_ref())
+    }
+
+    /// Remove every element item and its subtree from the document.
+    pub fn drop(&self) -> Result<(), DropError> {
+        for item in &self.items {
+            let node = match item {
+                Item::Text(_) => return Err(DropError::PseudoElement),
+                Item::Node(node) => *node,
+            };
+            match node.kind() {
+                RefKind::Element => {}
+                RefKind::Document => return Err(DropError::Root),
+                RefKind::Text | RefKind::Attribute => {
+                    return Err(DropError::PseudoElement);
+                }
+            }
+            let raw = self.raw().node(node.node_id());
+            if node.node_id() == ROOT || raw.parent() == ROOT {
+                return Err(DropError::Root);
+            }
+            let mut mutation = self.doc.mutation_mut();
+            if mutation
+                .root_mask()
+                .is_some_and(|roots| roots.contains(node.node_id() as usize))
+            {
+                return Err(DropError::Root);
+            }
+            mutation.mark_subtree(node.node_id(), raw.subtree_end());
+        }
+        Ok(())
+    }
+
+    /// Evaluate a CSS selector and project the result.
+    pub fn css_as<'b, P: Projection>(&'b self, query: &str) -> Result<P::Output<'b>> {
+        let parsed = crate::select::compiled(query)?;
+        let roots = self.roots();
+        if roots.is_empty() {
+            return P::finish(
+                self.raw(),
+                &parsed,
+                crate::bitset::BitSet::new_empty(self.raw().nodes.len()),
+            );
+        }
+        let mutation = self.doc.mutation();
+        if mutation.is_active() {
+            let scope_detached = roots.iter().any(|&root| mutation.is_detached(root));
+            let cache = if scope_detached {
+                QueryCache::root()
+            } else {
+                QueryCache::with_detached(
+                    mutation.detached_mask().expect("active mutation").clone(),
+                )
+            };
+            return select_as_within_cache::<P>(self.raw(), &parsed, &roots, &cache);
+        }
+        drop(mutation);
+        select_as_within_cache::<P>(self.raw(), &parsed, &roots, self.doc.cache())
+    }
+
+    /// Count CSS matches without materializing records.
+    pub fn css_count(&self, query: &str) -> Result<usize> {
+        if self.doc.mutation().is_active() {
+            return Ok(<Self as crate::select::Select>::css(self, query)?.len());
+        }
+        self.css_as::<Count>(query)
+    }
+
+    pub(crate) fn roots(&self) -> Vec<u32> {
+        let mut roots = Vec::new();
+        for item in &self.items {
+            if let Item::Node(node) = item {
+                match node.kind() {
+                    RefKind::Document => roots.push(ROOT),
+                    RefKind::Element => roots.push(node.node_id()),
+                    RefKind::Text | RefKind::Attribute => {}
+                }
+            }
+        }
+        roots
+    }
+
+    pub(crate) fn from_value(doc: Document<'a>, value: Value) -> Self {
+        let mut items = Vec::new();
+        match value {
+            Value::Nodes(nodes) => {
+                for node in nodes {
+                    if node.kind() == RefKind::Document {
+                        continue;
+                    }
+                    items.push(Item::Node(node));
+                }
+            }
+            Value::Str(text) => items.push(Item::Text(text)),
+            Value::Number(number) => items.push(Item::Text(format_number(number))),
+            Value::Bool(value) => items.push(Item::Text(if value { "1" } else { "0" }.to_string())),
+        }
+        Self { doc, items }
+    }
+
+    pub(crate) fn css_inner(&self, parsed: &SelectorList) -> Result<Self> {
+        let roots = self.roots();
+        if roots.is_empty() {
+            return Ok(Self::empty(self.doc.clone()));
+        }
+        let records = select_records(&self.doc, &roots, parsed)?;
+        Ok(Self::from_records(self.doc.clone(), records))
+    }
+
+    pub(crate) fn xpath_inner(&self, expr: &str) -> Result<Self> {
+        let path = XPath::new(expr)?;
+        let raw = self.raw();
+        let contexts: Vec<NodeRef> = self
+            .nodes()
+            .filter(|node| matches!(node.kind(), RefKind::Element | RefKind::Document))
+            .collect();
+        let mut items = Vec::new();
+        for context in contexts {
+            match path.eval_at(raw, context)? {
+                Value::Nodes(nodes) => {
+                    for node in nodes {
+                        if node.kind() == RefKind::Document {
+                            continue;
+                        }
+                        items.push(Item::Node(node));
+                    }
+                }
+                Value::Str(text) => items.push(Item::Text(text)),
+                Value::Number(number) => items.push(Item::Text(format_number(number))),
+                Value::Bool(value) => {
+                    items.push(Item::Text(if value { "1" } else { "0" }.to_string()))
+                }
+            }
+        }
+        Ok(Self {
+            doc: self.doc.clone(),
+            items,
+        })
+    }
+
+    fn item_value<'s>(&'s self, item: &'s Item) -> Cow<'s, str> {
+        match item {
+            Item::Node(node) => node_value(self.raw(), *node),
+            Item::Text(text) => Cow::Borrowed(text),
+        }
+    }
+
+    fn item_text<'s>(&'s self, item: &'s Item) -> Cow<'s, str> {
+        match item {
+            Item::Node(node) => node_text(&self.doc, *node),
+            Item::Text(text) => Cow::Borrowed(text),
+        }
+    }
+}
+
+/// A handle to one node in a [`Document`].
+#[derive(Clone, Debug)]
+pub struct Node<'a> {
+    doc: Document<'a>,
+    node: NodeRef,
+}
+
+impl<'a> Node<'a> {
+    pub(crate) fn new(doc: Document<'a>, node: NodeRef) -> Self {
+        Self { doc, node }
+    }
+
+    /// The owning document.
+    pub fn document(&self) -> &Document<'a> {
+        &self.doc
+    }
+
+    /// The node reference.
+    pub fn node_ref(&self) -> NodeRef {
+        self.node
+    }
+
+    /// The node id.
+    pub fn node_id(&self) -> u32 {
+        self.node.node_id()
+    }
+
+    /// What kind of node this is.
+    pub fn kind(&self) -> RefKind {
+        self.node.kind()
+    }
+
+    /// The lowercased element name, or `None` for non-elements.
+    pub fn name(&self) -> Option<Cow<'_, str>> {
+        (self.node.kind() == RefKind::Element).then(|| {
+            self.doc
+                .raw()
+                .tag_name_lower(self.doc.raw().node(self.node.node_id()).tag_token())
+        })
+    }
+
+    /// Attributes as ordered `(name, value)` pairs.
+    pub fn attrs(&self) -> Vec<(String, String)> {
+        if self.node.kind() == RefKind::Element {
+            node_attrib(self.doc.raw(), self.node.node_id())
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The first attribute named `name`.
+    pub fn attr(&self, name: &str) -> Option<Cow<'_, str>> {
+        if self.node.kind() != RefKind::Element {
+            return None;
+        }
+        let attr = access::find_attr(self.doc.raw(), self.node.node_id(), name)?;
+        Some(access::attr_value(self.doc.raw(), attr))
+    }
+
+    /// The node's own text: text nodes and attributes return their value;
+    /// elements return their subtree text.
+    pub fn text(&self) -> Cow<'_, str> {
+        node_text(&self.doc, self.node)
+    }
+
+    /// Whether this node has been dropped from the document.
+    pub fn is_detached(&self) -> bool {
+        self.doc.mutation().is_detached(self.node.node_id())
+    }
+
+    /// Source HTML, with dropped subtrees excised.
+    pub fn html(&self) -> String {
+        node_html(&self.doc, self.node)
+    }
+
+    /// The parent node, unless this node or an ancestor has been dropped.
+    pub fn parent(&self) -> Option<Node<'a>> {
+        if self.doc.mutation().is_detached(self.node.node_id()) {
+            return None;
+        }
+        let parent = self.doc.raw().node(self.node.node_id()).parent();
+        (parent != NONE && parent != ROOT)
+            .then(|| Node::new(self.doc.clone(), NodeRef::element(parent)))
+    }
+
+    /// First child node.
+    pub fn first_child(&self) -> Option<Node<'a>> {
+        let child = self.doc.raw().node(self.node.node_id()).first_child();
+        (child != NONE).then(|| Node::new(self.doc.clone(), node_ref_of(self.doc.raw(), child)))
+    }
+
+    /// Next sibling node.
+    pub fn next_sibling(&self) -> Option<Node<'a>> {
+        if self.doc.mutation().is_detached(self.node.node_id()) {
+            return None;
+        }
+        let next = self.doc.raw().node(self.node.node_id()).next_sibling();
+        (next != NONE).then(|| Node::new(self.doc.clone(), node_ref_of(self.doc.raw(), next)))
+    }
+
+    /// Direct children in document order.
+    pub fn children(&self) -> Vec<Node<'a>> {
+        let raw = self.doc.raw();
+        let mut out = Vec::new();
+        let mut child = raw.node(self.node.node_id()).first_child();
+        while child != NONE {
+            out.push(Node::new(self.doc.clone(), node_ref_of(raw, child)));
+            child = raw.node(child).next_sibling();
+        }
+        out
+    }
+
+    /// This node as a one-node selection.
+    pub fn selection(&self) -> Selection<'a> {
+        Selection::one(self.doc.clone(), self.node)
+    }
+
+    /// CSS selection inside this node's descendants.
+    pub fn css(&self, query: &str) -> Result<Selection<'a>> {
+        crate::select::Select::css(&self.selection(), query)
+    }
+
+    /// XPath selection inside this node's descendants.
+    pub fn xpath(&self, expr: &str) -> Result<Selection<'a>> {
+        crate::select::Select::xpath(&self.selection(), expr)
+    }
+
+    /// Remove this node and its subtree from the document.
+    pub fn drop(&self) -> Result<(), DropError> {
+        self.selection().drop()
+    }
+}
+
+fn node_ref_of(raw: &RawDocument<'_>, id: u32) -> NodeRef {
+    match raw.node(id).kind() {
+        NodeKind::Element => NodeRef::element(id),
+        NodeKind::Text | NodeKind::Comment => NodeRef::text(id),
+        NodeKind::Document => NodeRef::document(),
+    }
+}
+
+fn node_value<'a>(raw: &'a RawDocument<'_>, node: NodeRef) -> Cow<'a, str> {
+    match node.kind() {
+        RefKind::Element => Cow::Borrowed(
+            std::str::from_utf8(access::outer_html(raw, node.node_id()))
+                .expect("Document input is valid UTF-8"),
+        ),
+        RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(raw),
+    }
+}
+
+fn node_text<'a>(doc: &'a Document<'_>, node: NodeRef) -> Cow<'a, str> {
+    match node.kind() {
+        RefKind::Element => Cow::Owned(text_content(doc, node.node_id())),
+        RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(doc.raw()),
+    }
+}
+
+fn text_content(doc: &Document<'_>, node: u32) -> String {
+    let raw = doc.raw();
+    let mutation = doc.mutation();
+    if !mutation.is_active() {
+        return access::text_content(raw, node);
+    }
+    let current = raw.node(node);
+    if current.is_text() {
+        return raw.text(node).into_owned();
+    }
+    let root_detached = mutation.is_detached(node);
+    let mut out = String::new();
+    for child in node..current.subtree_end() {
+        if !root_detached && mutation.is_detached(child) {
+            continue;
+        }
+        if raw.node(child).is_text() {
+            out.push_str(&raw.text(child));
+        }
+    }
+    out
+}
+
+fn node_html(doc: &Document<'_>, node: NodeRef) -> String {
+    if node.kind() != RefKind::Element && node.kind() != RefKind::Document {
+        return node.string_value(doc.raw()).into_owned();
+    }
+    let raw = doc.raw();
+    let (start, end, subtree_end) = if node.kind() == RefKind::Document {
+        (0, raw.input.len() as u32, raw.nodes.len() as u32)
+    } else {
+        let current = raw.node(node.node_id());
+        (
+            current.span().start,
+            current.outer_end(),
+            current.subtree_end(),
+        )
+    };
+    if start >= end || end as usize > raw.input.len() {
+        return String::new();
+    }
+    let mutation = doc.mutation();
+    let mut ranges: Vec<std::ops::Range<usize>> = mutation
+        .roots()
+        .iter()
+        .filter(|&&root| root != node.node_id() && root > node.node_id() && root < subtree_end)
+        .map(|&root| {
+            let dropped = raw.node(root);
+            dropped.span().start as usize..dropped.outer_end() as usize
+        })
+        .filter(|range| range.start >= start as usize && range.end <= end as usize)
+        .collect();
+    ranges.sort_by_key(|range| range.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+    for range in ranges {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    let mut out = Vec::with_capacity((end - start) as usize);
+    let mut cursor = start as usize;
+    for range in merged {
+        if range.start > cursor {
+            out.extend_from_slice(&raw.input[cursor..range.start]);
+        }
+        cursor = cursor.max(range.end);
+    }
+    out.extend_from_slice(&raw.input[cursor..end as usize]);
+    String::from_utf8(out).expect("Document input is valid UTF-8")
+}
+
+fn node_attrib(raw: &RawDocument<'_>, id: u32) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for attr in access::attr_range(raw, id) {
+        let name = access::attr_name(raw, attr);
+        if seen
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(std::str::from_utf8(name).unwrap_or("")))
+        {
+            continue;
+        }
+        let name = String::from_utf8_lossy(name).to_ascii_lowercase();
+        seen.push(name.clone());
+        out.push((name, access::attr_value(raw, attr).into_owned()));
+    }
+    out
+}
+
+pub(crate) fn select_records(
+    doc: &Document<'_>,
+    roots: &[u32],
+    parsed: &SelectorList,
+) -> Result<Vec<MatchRecord>> {
+    let raw = doc.raw();
+    let mutation = doc.mutation();
+    let active = mutation.is_active();
+    let scope_detached = roots.iter().any(|&root| mutation.is_detached(root));
+    let mut records = if active && !scope_detached {
+        let cache =
+            QueryCache::with_detached(mutation.detached_mask().expect("active mutation").clone());
+        select_within_cache(raw, parsed, roots, &cache)?
+    } else if active {
+        let cache = QueryCache::root();
+        select_within_cache(raw, parsed, roots, &cache)?
+    } else {
+        select_within_cache(raw, parsed, roots, doc.cache())?
+    };
+    if active && !scope_detached {
+        records.retain(|record| !mutation.is_detached(record.node));
+    }
+    Ok(records)
+}
+
+/// Python's `repr(float)`, which is what parsel stringifies XPath numbers with.
+pub(crate) fn format_number(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".to_string();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "inf" } else { "-inf" }.to_string();
+    }
+    format!("{value:?}")
+}

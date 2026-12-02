@@ -7,7 +7,7 @@ pub struct MatchRecord {
     pub kind: MatchKind,
     pub span: Range<u32>,
     pub outer_end: u32,
-    pub attr: Option<Range<u32>>,
+    pub attr: Option<u32>,
 }
 
 /// What a match record refers to.

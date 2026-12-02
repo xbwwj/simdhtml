@@ -49,8 +49,8 @@ pub fn extract<'a>(doc: &'a Document<'_>, record: &MatchRecord) -> Cow<'a, str> 
         }
         MatchKind::Text => doc.text(record.node),
         MatchKind::Attr => {
-            let span = record.attr.as_ref().expect("attr record has a value span");
-            crate::access::attr_value_span(doc, span)
+            let attr = record.attr.expect("attr record has an attribute index");
+            crate::access::attr_value(doc, attr)
         }
     }
 }
