@@ -104,29 +104,24 @@
 mod access;
 mod bitset;
 mod css;
-mod document;
 mod mask;
 mod record;
 mod select;
-mod selection;
 
+pub mod document;
 pub mod error;
 pub mod projection;
+pub mod selection;
 pub mod xpath;
 
-pub use document::Document;
-pub use error::{DropError, Error, Result};
-pub use projection::{Count, Html, Projection, Texts};
-pub use select::{Select, Selector};
-pub use selection::{Node, Selection};
-pub use xpath::XPath;
-pub use xpath::value::{NodeRef, RefKind, Value};
-
-pub use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
-
 pub mod prelude {
+    pub use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
+
+    pub use crate::document::Document;
+    pub use crate::error::{DropError, Error, Result};
     pub use crate::projection::{Count, Html, Projection, Texts};
-    pub use crate::{
-        Document, Error, Node, NodeRef, RefKind, Result, Select, Selection, Selector, Value, XPath,
-    };
+    pub use crate::select::{Select, Selector};
+    pub use crate::selection::{Node, Selection};
+    pub use crate::xpath::XPath;
+    pub use crate::xpath::value::{NodeRef, RefKind, Value};
 }

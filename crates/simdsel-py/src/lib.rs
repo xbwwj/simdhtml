@@ -13,8 +13,10 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use simdhtml::document::node::NodeKind;
 use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
-use simdsel::DropError;
-use simdsel::prelude::{Document, Node, RefKind, Selection};
+use simdsel::document::Document;
+use simdsel::error::DropError;
+use simdsel::selection::{Node, Selection};
+use simdsel::xpath::value::RefKind;
 
 #[derive(Clone)]
 enum Item {
@@ -298,7 +300,7 @@ impl PyNode {
     }
 }
 
-fn parse_err(error: simdsel::Error) -> PyErr {
+fn parse_err(error: simdsel::error::Error) -> PyErr {
     PyValueError::new_err(error.to_string())
 }
 

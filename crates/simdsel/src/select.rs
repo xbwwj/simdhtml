@@ -6,12 +6,11 @@ use std::rc::Rc;
 
 use simdhtml::document::ROOT;
 
-use crate::Selection;
 use crate::css::ast::SelectorList;
 use crate::css::parser::parse_selector;
 use crate::document::Document;
 use crate::error::Result;
-use crate::selection::select_records;
+use crate::selection::{Selection, select_records};
 use crate::xpath::XPath;
 
 /// Select nodes from a document or from an existing selection.

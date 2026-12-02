@@ -12,7 +12,7 @@
 use simdhtml::document::Document;
 use simdhtml_bench::Dataset;
 use simdhtml_bench::harness::{Args, Engine, Report};
-use simdsel::Document as SelDocument;
+use simdsel::prelude::Document as SelDocument;
 
 fn main() {
     let args = Args::parse();

@@ -11,7 +11,8 @@ use crate::css::cache::QueryCache;
 use crate::css::select::select_as_within_cache;
 use crate::error::Result;
 use crate::projection::{Count, Projection};
-use crate::{Node, NodeRef, Selection};
+use crate::selection::{Node, Selection};
+use crate::xpath::value::NodeRef;
 
 /// Deletion-only mutation state shared by every selection derived from one
 /// document.
