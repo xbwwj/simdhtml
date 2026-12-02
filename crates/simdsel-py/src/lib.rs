@@ -1,7 +1,6 @@
 //! PyO3 binding for simdsel: a parsel-shaped `Selector`.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -15,10 +14,11 @@ use pyo3::types::{
     PyAny, PyAnyMethods, PyByteArray, PyBytes, PyDict, PyList, PySlice, PySliceMethods,
 };
 use simdhtml::character_reference::decode_character_references;
+use simdhtml::document::node::NodeKind;
+use simdhtml::document::{NONE, ROOT};
 use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
 use simdsel::DropError;
-use simdsel::mutable::{CommentKind, MutKind, NodeKey, Tree, TreeError};
-use simdsel::prelude::{Document, Error, Selector};
+use simdsel::prelude::{Error, Selector};
 
 create_exception!(_simdsel, CannotRemoveElementWithoutRoot, PyException);
 create_exception!(
@@ -44,44 +44,33 @@ enum Item {
 
 /// Low-level, bs4-oriented node handle.
 ///
-/// `Node` is the Rust side of the `simdsel.bs4` facade.  It holds a stable key
-/// into a shared mutable logical tree; the tree rebuilds a preorder snapshot
-/// when a query is run, so CSS semantics stay shared with `simdsel.parsel`.
+/// `Node` owns a selector over one parsed document and exposes navigation,
+/// selection and deletion.  The Python `simdsel.bs4` facade is a read-only
+/// subset built on top of it.
 #[pyclass(name = "Node", module = "simdsel._simdsel", unsendable)]
 #[derive(Clone)]
 pub struct PyNode {
-    tree: Rc<RefCell<Tree>>,
-    key: NodeKey,
+    selector: Selector<'static>,
 }
 
 impl PyNode {
-    fn new(tree: Rc<RefCell<Tree>>, key: NodeKey) -> Self {
-        Self { tree, key }
+    fn id(&self) -> u32 {
+        self.selector.node_id().unwrap_or(ROOT)
     }
 
-    fn child(&self, key: Option<NodeKey>) -> Option<PyNode> {
-        key.map(|key| PyNode::new(Rc::clone(&self.tree), key))
-    }
-
-    fn require_same_tree(&self, other: &PyNode) -> PyResult<()> {
-        if Rc::ptr_eq(&self.tree, &other.tree) {
-            Ok(())
-        } else {
-            Err(PyValueError::new_err(
-                "cannot mix nodes from different documents",
-            ))
-        }
+    fn wrap(selector: Selector<'static>) -> Self {
+        Self { selector }
     }
 }
 
 #[pymethods]
 impl PyNode {
-    /// Parses `text` into a mutable node tree.
+    /// Parses `text` into a node tree.
     #[staticmethod]
     #[pyo3(signature = (text, mode=None))]
     fn parse(text: &str, mode: Option<&str>) -> PyResult<Self> {
         let repair = repair_mode(mode)?;
-        let doc = Document::parse_owned_with(
+        let selector = Selector::from_vec_with(
             text.as_bytes().to_vec(),
             ParseOptions {
                 repair,
@@ -89,108 +78,109 @@ impl PyNode {
             },
         )
         .map_err(|error| PyValueError::new_err(error.to_string()))?;
-        let tree = Rc::new(RefCell::new(Tree::from_document(doc)));
-        Ok(Self::new(tree, 0))
+        Ok(Self { selector })
     }
 
     /// One of `"document"`, `"element"`, `"text"`, `"comment"`.
     #[getter]
     fn kind(&self) -> &'static str {
-        let tree = self.tree.borrow();
-        match tree.kind(self.key) {
-            MutKind::Document => "document",
-            MutKind::Element => "element",
-            MutKind::Text => "text",
-            MutKind::Comment => match tree.comment_kind(self.key) {
-                CommentKind::Comment => "comment",
-                CommentKind::Cdata => "cdata",
-                CommentKind::ProcessingInstruction => "processing-instruction",
-                CommentKind::Declaration => "declaration",
-                CommentKind::Doctype => "doctype",
-            },
+        match self.selector.doc().node(self.id()).kind() {
+            NodeKind::Document => "document",
+            NodeKind::Element => "element",
+            NodeKind::Text => "text",
+            NodeKind::Comment => "comment",
         }
     }
 
     /// Lowercased element name, or `None` for text/comment nodes.
     #[getter]
     fn name(&self) -> Option<String> {
-        self.tree.borrow().name(self.key).map(ToString::to_string)
+        let node = self.selector.doc().node(self.id());
+        node.is_element().then(|| {
+            self.selector
+                .doc()
+                .tag_name_lower(node.tag_token())
+                .into_owned()
+        })
     }
 
     /// Attributes as ordered `(name, value)` pairs.
     #[getter]
     fn attrs(&self) -> Vec<(String, String)> {
-        self.tree.borrow().attrs(self.key).to_vec()
+        self.selector.attrib().unwrap_or_default()
     }
 
-    /// Subtree text content; comment-like nodes return their own string.
+    /// Subtree text content.
     #[getter]
     fn text(&self) -> String {
-        let tree = self.tree.borrow();
-        match tree.kind(self.key) {
-            MutKind::Text | MutKind::Comment => tree.text(self.key).to_string(),
-            _ => tree.text_content(self.key),
-        }
+        self.selector
+            .text()
+            .map(Cow::into_owned)
+            .unwrap_or_default()
     }
 
-    /// Serialized HTML.
+    /// Source HTML, with dropped subtrees excised.
     #[getter]
     fn html(&self) -> String {
-        self.tree.borrow().serialize(self.key)
+        self.selector.get().map(Cow::into_owned).unwrap_or_default()
     }
 
-    /// Stable node key within the shared document.
+    /// Stable node id within the shared document.
     #[getter]
     fn node_id(&self) -> u32 {
-        self.key
+        self.id()
     }
 
     #[getter]
     fn is_detached(&self) -> bool {
-        self.tree.borrow().is_detached(self.key)
+        self.selector.is_detached(self.id())
     }
 
     #[getter]
     fn parent(&self) -> Option<PyNode> {
-        self.child(self.tree.borrow().parent(self.key))
+        let doc = self.selector.doc();
+        let id = self.id();
+        if self.selector.is_detached(id) {
+            return None;
+        }
+        let parent = doc.node(id).parent();
+        if parent == NONE || parent == ROOT {
+            return None;
+        }
+        Some(PyNode::wrap(self.selector.at(parent)))
     }
 
     #[getter]
     fn first_child(&self) -> Option<PyNode> {
-        self.child(self.tree.borrow().first_child(self.key))
+        let child = self.selector.doc().node(self.id()).first_child();
+        (child != NONE).then(|| PyNode::wrap(self.selector.at(child)))
     }
 
     #[getter]
     fn next_sibling(&self) -> Option<PyNode> {
-        self.child(self.tree.borrow().next_sibling(self.key))
-    }
-
-    #[getter]
-    fn prev_sibling(&self) -> Option<PyNode> {
-        self.child(self.tree.borrow().prev_sibling(self.key))
+        if self.selector.is_detached(self.id()) {
+            return None;
+        }
+        let next = self.selector.doc().node(self.id()).next_sibling();
+        (next != NONE).then(|| PyNode::wrap(self.selector.at(next)))
     }
 
     /// Direct children in document order.
     fn children(&self) -> Vec<PyNode> {
-        self.tree
-            .borrow()
-            .children(self.key)
-            .into_iter()
-            .map(|key| PyNode::new(Rc::clone(&self.tree), key))
-            .collect()
+        let doc = self.selector.doc();
+        let mut out = Vec::new();
+        let mut child = doc.node(self.id()).first_child();
+        while child != NONE {
+            out.push(PyNode::wrap(self.selector.at(child)));
+            child = doc.node(child).next_sibling();
+        }
+        out
     }
 
     /// CSS selection inside this node (descendants, not self).
     fn select(&self, query: &str) -> PyResult<Vec<PyNode>> {
-        let keys = self
-            .tree
-            .borrow_mut()
-            .query_keys(self.key, query)
-            .map_err(to_py_err)?;
-        Ok(keys
-            .into_iter()
-            .map(|key| PyNode::new(Rc::clone(&self.tree), key))
-            .collect())
+        let selected = self.selector.css(query).map_err(to_py_err)?;
+        Ok(selected.split().into_iter().map(PyNode::wrap).collect())
     }
 
     fn select_one(&self, query: &str) -> PyResult<Option<PyNode>> {
@@ -199,122 +189,15 @@ impl PyNode {
 
     /// Removes this node and its subtree from the document.
     fn decompose(&self) -> PyResult<()> {
-        self.tree.borrow_mut().decompose(self.key).map_err(tree_err)
+        self.selector.drop().map_err(drop_err)
     }
 
     /// Removes this node from the document and returns it.
+    ///
+    /// The returned handle keeps its source; reinsertion is not implemented.
     fn extract(&self) -> PyResult<PyNode> {
-        self.tree.borrow_mut().detach(self.key).map_err(tree_err)?;
+        self.selector.drop().map_err(drop_err)?;
         Ok(self.clone())
-    }
-
-    fn set_attr(&self, name: &str, value: &str) -> PyResult<()> {
-        self.tree
-            .borrow_mut()
-            .set_attr(self.key, name, value)
-            .map_err(tree_err)
-    }
-
-    fn del_attr(&self, name: &str) -> PyResult<()> {
-        self.tree
-            .borrow_mut()
-            .del_attr(self.key, name)
-            .map_err(tree_err)
-    }
-
-    fn set_name(&self, name: &str) -> PyResult<()> {
-        self.tree
-            .borrow_mut()
-            .set_name(self.key, name)
-            .map_err(tree_err)
-    }
-
-    fn set_text(&self, text: &str) -> PyResult<()> {
-        self.tree
-            .borrow_mut()
-            .set_text(self.key, text)
-            .map_err(tree_err)
-    }
-
-    fn set_string(&self, text: &str) -> PyResult<()> {
-        self.tree
-            .borrow_mut()
-            .set_string(self.key, text)
-            .map_err(tree_err)
-    }
-
-    fn clear(&self) {
-        self.tree.borrow_mut().clear(self.key);
-    }
-
-    /// Creates a detached element in the same tree.
-    fn new_element(&self, name: &str) -> PyNode {
-        let key = self.tree.borrow_mut().new_element(name);
-        PyNode::new(Rc::clone(&self.tree), key)
-    }
-
-    /// Creates a detached text node in the same tree.
-    fn new_text(&self, text: &str) -> PyNode {
-        let key = self.tree.borrow_mut().new_text(text);
-        PyNode::new(Rc::clone(&self.tree), key)
-    }
-
-    /// Clones this node (and, by default, its subtree) as a detached node.
-    #[pyo3(signature = (deep=true))]
-    fn clone_node(&self, deep: bool) -> PyNode {
-        let key = self.tree.borrow_mut().clone_node(self.key, deep);
-        PyNode::new(Rc::clone(&self.tree), key)
-    }
-
-    /// Creates a detached comment-like node in the same tree.
-    fn new_comment(&self, text: &str, kind: &str) -> PyResult<PyNode> {
-        let kind = match kind {
-            "comment" => CommentKind::Comment,
-            "cdata" => CommentKind::Cdata,
-            "processing-instruction" => CommentKind::ProcessingInstruction,
-            "declaration" => CommentKind::Declaration,
-            "doctype" => CommentKind::Doctype,
-            other => {
-                return Err(PyValueError::new_err(format!(
-                    "unknown comment kind {other:?}"
-                )));
-            }
-        };
-        let key = self.tree.borrow_mut().new_comment(text, kind);
-        Ok(PyNode::new(Rc::clone(&self.tree), key))
-    }
-
-    fn append(&self, child: &PyNode) -> PyResult<()> {
-        self.require_same_tree(child)?;
-        self.tree
-            .borrow_mut()
-            .append(self.key, child.key)
-            .map_err(tree_err)
-    }
-
-    fn insert_before(&self, child: &PyNode) -> PyResult<()> {
-        self.require_same_tree(child)?;
-        self.tree
-            .borrow_mut()
-            .insert_before(self.key, child.key)
-            .map_err(tree_err)
-    }
-
-    fn insert_after(&self, child: &PyNode) -> PyResult<()> {
-        self.require_same_tree(child)?;
-        self.tree
-            .borrow_mut()
-            .insert_after(self.key, child.key)
-            .map_err(tree_err)
-    }
-
-    fn replace_with(&self, child: &PyNode) -> PyResult<()> {
-        self.require_same_tree(child)?;
-        self.tree
-            .borrow_mut()
-            .insert_before(self.key, child.key)
-            .map_err(tree_err)?;
-        self.tree.borrow_mut().decompose(self.key).map_err(tree_err)
     }
 }
 
@@ -1341,10 +1224,6 @@ fn keep_lt_amp_entities(text: &str) -> String {
     }
     out.push_str(&text[pos..]);
     out
-}
-
-fn tree_err(error: TreeError) -> PyErr {
-    PyValueError::new_err(error.to_string())
 }
 
 fn drop_err(error: DropError) -> PyErr {

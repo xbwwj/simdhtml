@@ -53,34 +53,6 @@ def simd_bs4_parse_select_drop(html: str):
     return str(soup)
 
 
-def bs4_mutate(html: str):
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, "lxml")
-    for index, tag in enumerate(soup.select("div")[:200]):
-        tag["data-i"] = str(index)
-        child = soup.new_tag("span")
-        child.string = "x"
-        tag.append(child)
-    for tag in soup.find_all("p"):
-        tag.decompose()
-    return str(soup)
-
-
-def simd_bs4_mutate(html: str):
-    from simdsel.bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, mode="spec")
-    for index, tag in enumerate(soup.select("div")[:200]):
-        tag["data-i"] = str(index)
-        child = soup.new_tag("span")
-        child.string = "x"
-        tag.append(child)
-    for tag in soup.find_all("p"):
-        tag.decompose()
-    return str(soup)
-
-
 def parsel_parse_select_drop(html: str):
     from parsel import Selector
 
@@ -127,8 +99,6 @@ def main():
         ("simdsel.bs4 parse+select", simd_bs4_parse_select),
         ("bs4 parse+select+drop+str", bs4_parse_select_drop),
         ("simdsel.bs4 parse+select+drop+str", simd_bs4_parse_select_drop),
-        ("bs4 parse+select+mutate+str", bs4_mutate),
-        ("simdsel.bs4 parse+select+mutate+str", simd_bs4_mutate),
         ("parsel parse+select+drop+get", parsel_parse_select_drop),
         ("simdsel.parsel parse+select+drop+get", simd_parsel_parse_select_drop),
     ]
@@ -140,7 +110,6 @@ def main():
     pairs = [
         ("bs4 parse+select", "simdsel.bs4 parse+select"),
         ("bs4 parse+select+drop+str", "simdsel.bs4 parse+select+drop+str"),
-        ("bs4 parse+select+mutate+str", "simdsel.bs4 parse+select+mutate+str"),
         ("parsel parse+select+drop+get", "simdsel.parsel parse+select+drop+get"),
     ]
     ratios = {}

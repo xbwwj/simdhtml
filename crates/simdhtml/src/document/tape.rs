@@ -50,12 +50,6 @@ impl NodeTape {
         })
     }
 
-    /// Appends a node from a public [`NodeSpec`]; used by the mutable backend's
-    /// snapshot rebuild.  The parser itself uses the crate-private `push`.
-    pub fn push_spec(&mut self, spec: NodeSpec) -> u32 {
-        self.push(spec.into())
-    }
-
     pub(crate) fn push(&mut self, init: NodeRecordInit) -> u32 {
         let id = self.record.len() as u32;
         self.kind.push(
@@ -99,22 +93,22 @@ impl NodeTape {
         self.record[self.idx(id)].subtree_end
     }
 
-    pub fn set_subtree_end(&mut self, id: u32, end: u32) {
+    pub(crate) fn set_subtree_end(&mut self, id: u32, end: u32) {
         let i = self.idx(id);
         self.record[i].subtree_end = end;
     }
 
-    pub fn set_outer_end(&mut self, id: u32, end: u32) {
+    pub(crate) fn set_outer_end(&mut self, id: u32, end: u32) {
         let i = self.idx(id);
         self.record[i].outer_end = end;
     }
 
-    pub fn set_first_child(&mut self, id: u32, child: u32) {
+    pub(crate) fn set_first_child(&mut self, id: u32, child: u32) {
         let i = self.idx(id);
         self.record[i].first_child = child;
     }
 
-    pub fn set_next_sibling(&mut self, id: u32, next: u32) {
+    pub(crate) fn set_next_sibling(&mut self, id: u32, next: u32) {
         let i = self.idx(id);
         self.record[i].next_sibling = next;
     }
@@ -130,34 +124,6 @@ pub struct NodeRecord {
     pub(crate) span: Range<u32>,
     pub(crate) tag_token: u32,
     pub(crate) outer_end: u32,
-}
-
-/// Public shape of one node for a rebuilt (mutable-backend) tape.
-#[derive(Clone, Debug)]
-pub struct NodeSpec {
-    pub kind: NodeKind,
-    pub ns: Namespace,
-    pub parent: u32,
-    pub span: Range<u32>,
-    pub tag_token: u32,
-    pub outer_end: u32,
-    pub raw_text: bool,
-    pub doctype: bool,
-}
-
-impl From<NodeSpec> for NodeRecordInit {
-    fn from(spec: NodeSpec) -> Self {
-        Self {
-            kind: spec.kind,
-            parent: spec.parent,
-            span: spec.span,
-            tag_token: spec.tag_token,
-            outer_end: spec.outer_end,
-            raw_text: spec.raw_text,
-            doctype: spec.doctype,
-            ns: spec.ns,
-        }
-    }
 }
 
 /// Everything needed to append one node; lives on the builder stack only.
@@ -188,12 +154,7 @@ impl NodeRecordInit {
         }
     }
 
-    pub(crate) fn element(
-        span: Range<u32>,
-        tag_token: u32,
-        ns: Namespace,
-        parent: u32,
-    ) -> Self {
+    pub(crate) fn element(span: Range<u32>, tag_token: u32, ns: Namespace, parent: u32) -> Self {
         Self {
             kind: NodeKind::Element,
             ns,

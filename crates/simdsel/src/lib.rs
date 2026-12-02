@@ -94,7 +94,6 @@ mod record;
 
 pub mod error;
 pub mod facade;
-pub mod mutable;
 pub mod projection;
 pub mod xpath;
 
