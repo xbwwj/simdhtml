@@ -78,11 +78,6 @@
 //! # Ok::<(), simdsel::Error>(())
 //! ```
 //!
-//! # Errors
-//!
-//! Every fallible operation returns [`Result`]. Parse, CSS and XPath failures
-//! are variants of [`Error`].
-//!
 //! # Compatibility
 //!
 //! simdsel follows the HTML specification and CSS/XPath standards rather than
