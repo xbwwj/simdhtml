@@ -4,7 +4,7 @@ use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document, NONE, ROOT};
 
 use crate::bitset::BitSet;
-use crate::error::{CssError, Error, Result};
+use crate::error::Result;
 use crate::mask::{key_mask, tag_code_mask};
 use crate::record::{MatchKind, MatchRecord};
 
@@ -13,8 +13,6 @@ use super::ast::{
     SelectorList,
 };
 use super::cache::{ChildIndex, QueryCache};
-
-const MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Copy)]
 enum OfType {
@@ -179,7 +177,7 @@ impl<'a> Eval<'a> {
         roots: Option<&[u32]>,
     ) -> Result<BitSet> {
         self.set_scope(roots);
-        let mut mask = self.selector_mask(selector, 0)?;
+        let mut mask = self.selector_mask(selector)?;
         self.live_filter(&mut mask);
         if let Some(roots) = roots
             && !(roots.len() == 1 && roots[0] == ROOT)
@@ -252,13 +250,10 @@ impl<'a> Eval<'a> {
         Ok(self.records_for(selector, &mask))
     }
 
-    fn selector_mask(&self, selector: &SelectorList, depth: usize) -> Result<BitSet> {
-        if depth > MAX_DEPTH {
-            return Err(Error::Css(CssError::DepthLimit));
-        }
+    fn selector_mask(&self, selector: &SelectorList) -> Result<BitSet> {
         let mut out = BitSet::new_empty(self.n);
         for complex in &selector.complexes {
-            let mask = self.complex_mask(complex, depth)?;
+            let mask = self.complex_mask(complex)?;
             out.union(&mask);
         }
         Ok(out)
@@ -266,16 +261,13 @@ impl<'a> Eval<'a> {
 
     /// Evaluates a complex selector left-to-right: the final bitset equals the
     /// rightmost compound's matches, without per-element ancestor walks.
-    fn complex_mask(&self, complex: &Complex, depth: usize) -> Result<BitSet> {
-        if depth > MAX_DEPTH {
-            return Err(Error::Css(CssError::DepthLimit));
-        }
+    fn complex_mask(&self, complex: &Complex) -> Result<BitSet> {
         // No combinator: the compound mask is the answer.
         if complex.combinators.is_empty() {
-            return self.compound_mask(&complex.compounds[0], depth);
+            return self.compound_mask(&complex.compounds[0]);
         }
         let mut current: Vec<u32> = self
-            .compound_mask(&complex.compounds[0], depth)?
+            .compound_mask(&complex.compounds[0])?
             .iter()
             .map(|i| i as u32)
             .collect();
@@ -287,8 +279,7 @@ impl<'a> Eval<'a> {
             let include_self =
                 *combinator == Combinator::Descendant && complex.compounds[i + 1].implied_universal;
             let windows = self.relation_windows(&current, *combinator, include_self);
-            current =
-                self.compound_points_in_windows(&complex.compounds[i + 1], &windows, depth)?;
+            current = self.compound_points_in_windows(&complex.compounds[i + 1], &windows)?;
         }
         let mut mask = BitSet::new_empty(self.n);
         for id in current {
@@ -359,7 +350,6 @@ impl<'a> Eval<'a> {
         &self,
         compound: &Compound,
         windows: &[(u32, u32)],
-        depth: usize,
     ) -> Result<Vec<u32>> {
         let candidates = compound
             .tag
@@ -391,7 +381,7 @@ impl<'a> Eval<'a> {
                 mask.insert(id as usize);
             }
             for pseudo in &compound.pseudos {
-                self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref(), depth)?;
+                self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref())?;
             }
             points = mask.iter().map(|i| i as u32).collect();
         }
@@ -506,10 +496,7 @@ impl<'a> Eval<'a> {
 
     /// Evaluates one compound into a bitset: type selectors use the lazy tag
     /// index, attribute keys the query-side index, pseudos filter afterwards.
-    fn compound_mask(&self, compound: &Compound, depth: usize) -> Result<BitSet> {
-        if depth > MAX_DEPTH {
-            return Err(Error::Css(CssError::DepthLimit));
-        }
+    fn compound_mask(&self, compound: &Compound) -> Result<BitSet> {
         if compound.pseudos.is_empty()
             && let Some(mask) = self.cache.get_compound(compound)
         {
@@ -542,7 +529,7 @@ impl<'a> Eval<'a> {
         }
 
         for pseudo in &compound.pseudos {
-            self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref(), depth)?;
+            self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref())?;
         }
         self.live_filter(&mut mask);
         if compound.pseudos.is_empty() {
@@ -698,16 +685,7 @@ impl<'a> Eval<'a> {
         false
     }
 
-    fn apply_pseudo(
-        &self,
-        mask: &mut BitSet,
-        pseudo: &Pseudo,
-        tag: Option<&str>,
-        depth: usize,
-    ) -> Result<()> {
-        if depth > MAX_DEPTH {
-            return Err(Error::Css(CssError::DepthLimit));
-        }
+    fn apply_pseudo(&self, mask: &mut BitSet, pseudo: &Pseudo, tag: Option<&str>) -> Result<()> {
         match pseudo {
             Pseudo::FirstChild => self.filter_position(mask, Position::FirstChild),
             Pseudo::LastChild => self.filter_position(mask, Position::LastChild),
@@ -719,17 +697,17 @@ impl<'a> Eval<'a> {
             Pseudo::NthOfType(a, b) => self.filter_of_type(mask, tag, OfType::Nth(*a, *b)),
             Pseudo::NthLastOfType(a, b) => self.filter_of_type(mask, tag, OfType::NthLast(*a, *b)),
             Pseudo::Not(list) => {
-                let nested = self.complex_list_mask(list, depth + 1)?;
+                let nested = self.complex_list_mask(list)?;
                 mask.subtract(&nested);
             }
             Pseudo::Is(list) => {
-                let nested = self.complex_list_mask(list, depth + 1)?;
+                let nested = self.complex_list_mask(list)?;
                 mask.intersect(&nested);
             }
             Pseudo::Has(relatives) => {
                 let mut matches = BitSet::new_empty(self.n);
                 for relative in relatives {
-                    let nested = self.relative_mask(relative, depth + 1)?;
+                    let nested = self.relative_mask(relative)?;
                     matches.union(&nested);
                 }
                 mask.intersect(&matches);
@@ -772,16 +750,16 @@ impl<'a> Eval<'a> {
         Ok(())
     }
 
-    fn complex_list_mask(&self, list: &[Complex], depth: usize) -> Result<BitSet> {
+    fn complex_list_mask(&self, list: &[Complex]) -> Result<BitSet> {
         let mut out = BitSet::new_empty(self.n);
         for complex in list {
-            out.union(&self.complex_mask(complex, depth)?);
+            out.union(&self.complex_mask(complex)?);
         }
         Ok(out)
     }
 
-    fn relative_mask(&self, relative: &RelativeSelector, depth: usize) -> Result<BitSet> {
-        let nested = self.complex_mask(&relative.complex, depth)?;
+    fn relative_mask(&self, relative: &RelativeSelector) -> Result<BitSet> {
+        let nested = self.complex_mask(&relative.complex)?;
         Ok(match relative.relation {
             Combinator::Descendant => self.ancestors(&nested),
             Combinator::Child => self.parents(&nested),

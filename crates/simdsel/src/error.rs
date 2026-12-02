@@ -22,8 +22,6 @@ pub enum Error {
 pub enum CssError {
     #[error("selector error: {message} at byte {position}")]
     Selector { message: String, position: usize },
-    #[error("selector evaluation hit the depth limit")]
-    DepthLimit,
 }
 
 /// XPath error data, carried inside [`Error::XPath`].
