@@ -100,12 +100,8 @@ mod record;
 pub mod error;
 pub mod facade;
 pub mod mutable;
+pub mod projection;
 pub mod xpath;
-
-/// Result projections for [`Selector::css_as`](crate::Selector::css_as).
-pub mod projection {
-    pub use crate::css::select::{Count, Html, Projection, Texts};
-}
 
 pub use error::{DropError, Error, Result};
 pub use facade::Selector;

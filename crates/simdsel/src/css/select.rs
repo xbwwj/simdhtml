@@ -3,94 +3,13 @@ use std::borrow::Cow;
 use simdhtml::document::Document;
 use simdhtml::document::id::NodeId;
 
-use crate::bitset::BitSet;
 use crate::error::Result;
+use crate::projection::Projection;
 use crate::record::{MatchKind, MatchRecord};
 
 use super::ast::SelectorList;
 use super::cache::QueryCache;
-use super::eval::{Eval, common_pseudo};
-
-/// A typed projection of a selector result: the same match mask materialized as
-/// records, strings, text or a count.  The lifetime lets borrowed results point
-/// into the document input.
-pub trait Projection {
-    type Output<'a>;
-
-    /// Projects an already-computed match mask.
-    fn finish<'a>(
-        doc: &'a Document<'_>,
-        selector: &SelectorList,
-        mask: BitSet,
-    ) -> Result<Self::Output<'a>>;
-}
-
-/// Count-only projection: no records allocated.
-pub struct Count;
-
-impl Projection for Count {
-    type Output<'a> = usize;
-
-    fn finish<'a>(
-        doc: &'a Document<'_>,
-        selector: &SelectorList,
-        mask: BitSet,
-    ) -> Result<Self::Output<'a>> {
-        if common_pseudo(selector).is_some() {
-            let cache = QueryCache::root();
-            Ok(Eval::new(doc, &cache).records_for(selector, &mask).len())
-        } else {
-            Ok(mask.count_ones() as usize)
-        }
-    }
-}
-
-/// `getall()`-style string projection.
-pub struct Html;
-
-impl Projection for Html {
-    type Output<'a> = Vec<Cow<'a, str>>;
-
-    fn finish<'a>(
-        doc: &'a Document<'_>,
-        selector: &SelectorList,
-        mask: BitSet,
-    ) -> Result<Self::Output<'a>> {
-        let cache = QueryCache::root();
-        Ok(Eval::new(doc, &cache)
-            .records_for(selector, &mask)
-            .into_iter()
-            .map(|record| extract(doc, &record))
-            .collect())
-    }
-}
-
-/// Projection to text content / text nodes / attribute values.
-pub struct Texts;
-
-impl Projection for Texts {
-    type Output<'a> = Vec<Cow<'a, str>>;
-
-    fn finish<'a>(
-        doc: &'a Document<'_>,
-        selector: &SelectorList,
-        mask: BitSet,
-    ) -> Result<Self::Output<'a>> {
-        let cache = QueryCache::root();
-        Ok(Eval::new(doc, &cache)
-            .records_for(selector, &mask)
-            .into_iter()
-            .map(|record| match record.kind {
-                MatchKind::Element => Cow::Owned(crate::access::text_content(doc, record.node)),
-                MatchKind::Text => doc.text(record.node),
-                MatchKind::Attr => {
-                    let span = record.attr.as_ref().expect("attr record");
-                    crate::access::attr_value_span(doc, span)
-                }
-            })
-            .collect())
-    }
-}
+use super::eval::Eval;
 
 /// Selects all elements matching `selector`, in document order.
 #[cfg(test)]

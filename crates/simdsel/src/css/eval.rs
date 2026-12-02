@@ -59,7 +59,7 @@ impl Position {
 }
 
 /// Evaluation context borrowing a document and its progressive cache.
-pub(super) struct Eval<'a> {
+pub(crate) struct Eval<'a> {
     doc: &'a Document<'a>,
     n: usize,
     cache: &'a QueryCache,
@@ -69,7 +69,7 @@ pub(super) struct Eval<'a> {
 }
 
 impl<'a> Eval<'a> {
-    pub(super) fn new(doc: &'a Document<'_>, cache: &'a QueryCache) -> Self {
+    pub(crate) fn new(doc: &'a Document<'_>, cache: &'a QueryCache) -> Self {
         let n = doc.nodes.len();
 
         let mut root_element = None;
@@ -223,7 +223,7 @@ impl<'a> Eval<'a> {
     }
 
     /// Turns an element mask into records, applying a trailing pseudo-element.
-    pub(super) fn records_for(&self, scope: &SelectorList, mask: &BitSet) -> Vec<MatchRecord> {
+    pub(crate) fn records_for(&self, scope: &SelectorList, mask: &BitSet) -> Vec<MatchRecord> {
         let mut out = Vec::new();
         for id in mask.iter_set() {
             out.push(element_record(self.doc, id));
@@ -1155,7 +1155,7 @@ fn element_record(doc: &Document<'_>, id: NodeId) -> MatchRecord {
     }
 }
 
-pub(super) fn common_pseudo(selector: &SelectorList) -> Option<PseudoElement> {
+pub(crate) fn common_pseudo(selector: &SelectorList) -> Option<PseudoElement> {
     let first = selector.complexes.first()?.pseudo.clone();
     if selector
         .complexes
