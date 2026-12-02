@@ -10,9 +10,8 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 use simdhtml::character_reference::decode_character_references;
-use simdhtml::document::Document;
+use simdhtml::document::{NONE, ROOT, Document};
 use simdhtml::document::attr::AttrTable;
-use simdhtml::document::id::{NodeId, TagId};
 use simdhtml::document::namespace::Namespace;
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::tag::TagTable;
@@ -110,7 +109,7 @@ impl MutNode {
 struct Snapshot {
     doc: Document<'static>,
     keys: Vec<NodeKey>,
-    ids: FxHashMap<NodeKey, NodeId>,
+    ids: FxHashMap<NodeKey, u32>,
     cache: QueryCache,
 }
 
@@ -128,7 +127,7 @@ impl Tree {
         let n = doc.nodes.len();
         let mut nodes: Vec<MutNode> = Vec::with_capacity(n);
         for raw in 0..n {
-            let id = NodeId::new(raw as u32);
+            let id = raw as u32;
             let node = doc.node(id);
             let kind = match node.kind() {
                 NodeKind::Document => MutKind::Document,
@@ -137,10 +136,10 @@ impl Tree {
                 NodeKind::Comment => MutKind::Comment,
             };
             let mut item = MutNode::new(kind);
-            item.parent = (node.parent() != NodeId::NONE).then_some(node.parent().get());
+            item.parent = (node.parent() != NONE).then_some(node.parent());
             item.first_child =
-                (node.first_child() != NodeId::NONE).then_some(node.first_child().get());
-            item.next = (node.next_sibling() != NodeId::NONE).then_some(node.next_sibling().get());
+                (node.first_child() != NONE).then_some(node.first_child());
+            item.next = (node.next_sibling() != NONE).then_some(node.next_sibling());
             item.ns = doc.nodes.namespace_of(id);
             if kind == MutKind::Element {
                 let tag = node.tag_token();
@@ -616,7 +615,7 @@ impl Tree {
         let parsed = parse_selector(query)?;
         let snapshot = self.snapshot(root);
         let roots = if root == self.root {
-            vec![NodeId::ROOT]
+            vec![ROOT]
         } else {
             vec![snapshot.ids[&root]]
         };
@@ -629,7 +628,7 @@ impl Tree {
         Ok(records
             .into_iter()
             .filter(|record| record.kind != MatchKind::Attr)
-            .map(|record| snapshot.keys[record.node.index()])
+            .map(|record| snapshot.keys[record.node as usize])
             .collect())
     }
 
@@ -653,9 +652,9 @@ impl Tree {
         let doc_id = tape.push_spec(NodeSpec {
             kind: NodeKind::Document,
             ns: Namespace::HTML,
-            parent: NodeId::NONE,
+            parent: NONE,
             span: 0..0,
-            tag_token: TagId::NONE,
+            tag_token: NONE,
             outer_end: 0,
             raw_text: false,
             doctype: false,
@@ -668,8 +667,8 @@ impl Tree {
         } else {
             vec![root]
         };
-        let mut first = NodeId::NONE;
-        let mut last = NodeId::NONE;
+        let mut first = NONE;
+        let mut last = NONE;
         for child in children {
             if self.nodes[child as usize].destroyed {
                 continue;
@@ -677,7 +676,7 @@ impl Tree {
             let id = self.emit(
                 child, doc_id, &mut input, &mut tape, &mut tags, &mut attrs, &mut keys, &mut ids,
             );
-            if first == NodeId::NONE {
+            if first == NONE {
                 first = id;
             } else {
                 tape.set_next_sibling(last, id);
@@ -685,7 +684,7 @@ impl Tree {
             last = id;
         }
         tape.set_first_child(doc_id, first);
-        tape.set_subtree_end(doc_id, NodeId::new(tape.len() as u32));
+        tape.set_subtree_end(doc_id, tape.len() as u32);
         tape.set_outer_end(doc_id, input.len() as u32);
 
         tags.source_count = tags.tokens.len() as u32;
@@ -705,21 +704,21 @@ impl Tree {
     fn emit(
         &self,
         key: NodeKey,
-        parent: NodeId,
+        parent: u32,
         input: &mut Vec<u8>,
         tape: &mut NodeTape,
         tags: &mut TagTable,
         attrs: &mut AttrTable,
         keys: &mut Vec<NodeKey>,
-        ids: &mut FxHashMap<NodeKey, NodeId>,
-    ) -> NodeId {
+        ids: &mut FxHashMap<NodeKey, u32>,
+    ) -> u32 {
         let node = &self.nodes[key as usize];
         if node.destroyed {
-            return NodeId::NONE;
+            return NONE;
         }
         match node.kind {
             MutKind::Element => {
-                let tag_id = TagId::new(tags.tokens.len() as u32);
+                let tag_id = tags.tokens.len() as u32;
                 let name_start = input.len() as u32;
                 input.extend_from_slice(node.name.as_bytes());
                 let name_len = node.name.len().min(u16::MAX as usize) as u16;
@@ -745,7 +744,7 @@ impl Tree {
                     attr_range: attr_start..attr_end,
                     self_closing: false,
                 });
-                tags.element.push(NodeId::NONE);
+                tags.element.push(NONE);
                 tags.name_start.push(name_start);
                 tags.name_len.push(name_len);
                 tags.code.push(code_of(node.name.as_bytes()));
@@ -759,16 +758,16 @@ impl Tree {
                     raw_text: false,
                     doctype: false,
                 });
-                tags.element[tag_id.index()] = id;
+                tags.element[tag_id as usize] = id;
                 keys.push(key);
                 ids.insert(key, id);
                 let mut child = node.first_child;
-                let mut first = NodeId::NONE;
-                let mut last = NodeId::NONE;
+                let mut first = NONE;
+                let mut last = NONE;
                 while let Some(current) = child {
                     let child_id = self.emit(current, id, input, tape, tags, attrs, keys, ids);
-                    if child_id != NodeId::NONE {
-                        if first == NodeId::NONE {
+                    if child_id != NONE {
+                        if first == NONE {
                             first = child_id;
                         } else {
                             tape.set_next_sibling(last, child_id);
@@ -778,7 +777,7 @@ impl Tree {
                     child = self.nodes[current as usize].next;
                 }
                 tape.set_first_child(id, first);
-                tape.set_subtree_end(id, NodeId::new(tape.len() as u32));
+                tape.set_subtree_end(id, tape.len() as u32);
                 id
             }
             MutKind::Text | MutKind::Comment => {
@@ -795,7 +794,7 @@ impl Tree {
                     ns: Namespace::HTML,
                     parent,
                     span: start..end,
-                    tag_token: TagId::NONE,
+                    tag_token: NONE,
                     outer_end: end,
                     raw_text: true,
                     doctype: false,
@@ -804,7 +803,7 @@ impl Tree {
                 ids.insert(key, id);
                 id
             }
-            MutKind::Document => NodeId::NONE,
+            MutKind::Document => NONE,
         }
     }
 
@@ -814,7 +813,7 @@ impl Tree {
     }
 }
 
-fn classify_comment(doc: &Document<'_>, id: NodeId) -> (CommentKind, String) {
+fn classify_comment(doc: &Document<'_>, id: u32) -> (CommentKind, String) {
     let node = doc.node(id);
     let span = node.span();
     let raw = &doc.input[span.start as usize..span.end as usize];

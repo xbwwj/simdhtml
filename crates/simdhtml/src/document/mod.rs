@@ -6,7 +6,6 @@ use crate::character_reference::decode_character_references;
 
 pub mod attr;
 pub mod flags;
-pub mod id;
 pub mod namespace;
 pub mod node;
 pub mod tag;
@@ -15,12 +14,17 @@ pub mod text;
 
 use self::attr::AttrTable;
 use self::flags::{Diagnostic, DocumentFlags};
-use self::id::{NodeId, TagId};
 use self::namespace::Namespace;
 use self::node::Node;
 use self::tag::TagTable;
 use self::tape::NodeTape;
 use self::text::{normalize_newlines, replace_nulls};
+
+/// Sentinel index meaning "none", for node, tag-token and attribute indices.
+pub const NONE: u32 = u32::MAX;
+
+/// The document node: always index `0`, and the only node without a parent.
+pub const ROOT: u32 = 0;
 
 /// A parsed HTML document.
 ///
@@ -50,7 +54,7 @@ pub struct Document<'a> {
     /// start tag (adoption agency clones, reconstructed formatting elements).
     /// They share the token (and its attributes) with the original, so
     /// token-keyed indexes have to include them.
-    pub(crate) extra_tag_elements: Vec<(TagId, NodeId)>,
+    pub(crate) extra_tag_elements: Vec<(u32, u32)>,
 }
 
 impl<'a> Document<'a> {
@@ -79,41 +83,41 @@ impl<'a> Document<'a> {
 
     /// The second and later elements created from one start-tag token, as
     /// `(token, node)`; repairing markup can produce them.
-    pub fn extra_tag_elements(&self) -> &[(TagId, NodeId)] {
+    pub fn extra_tag_elements(&self) -> &[(u32, u32)] {
         &self.extra_tag_elements
     }
 
     /// Borrowed view of one node.
     #[inline]
-    pub fn node(&self, id: NodeId) -> Node<'_> {
+    pub fn node(&self, id: u32) -> Node<'_> {
         Node {
             tape: &self.nodes,
             id,
         }
     }
 
-    pub fn tag_name(&self, tag: TagId) -> &str {
-        if tag.get() >= self.tags.source_count {
-            return self.tags.implied_names[(tag.get() - self.tags.source_count) as usize];
+    pub fn tag_name(&self, tag: u32) -> &str {
+        if tag >= self.tags.source_count {
+            return self.tags.implied_names[(tag - self.tags.source_count) as usize];
         }
-        if let Some(&index) = self.tags.name_override.get(tag.index())
+        if let Some(&index) = self.tags.name_override.get(tag as usize)
             && index != 0
         {
             return crate::tree_builder::adjusted_tag_name(index);
         }
-        let start = self.tags.name_start[tag.index()] as usize;
-        let len = self.tags.name_len[tag.index()] as usize;
+        let start = self.tags.name_start[tag as usize] as usize;
+        let len = self.tags.name_len[tag as usize] as usize;
         std::str::from_utf8(&self.input[start..start + len]).expect("Document input is valid UTF-8")
     }
 
     /// Element name as the HTML tree model stores it (ASCII lowercase, except
     /// for adjusted foreign names).
-    pub fn tag_name_lower(&self, tag: TagId) -> std::borrow::Cow<'_, str> {
-        if tag.get() < self.tags.source_count
+    pub fn tag_name_lower(&self, tag: u32) -> std::borrow::Cow<'_, str> {
+        if tag < self.tags.source_count
             && self
                 .tags
                 .name_override
-                .get(tag.index())
+                .get(tag as usize)
                 .is_some_and(|&index| index != 0)
         {
             // Adjusted foreign names keep their specified case.
@@ -146,7 +150,7 @@ impl<'a> Document<'a> {
     }
 
     /// Decoded character data of a text node or comment; raw text is verbatim.
-    pub fn text(&self, id: NodeId) -> Cow<'_, str> {
+    pub fn text(&self, id: u32) -> Cow<'_, str> {
         let node = self.node(id);
         debug_assert!(node.is_text() || node.is_comment());
         let span = node.span();
@@ -170,7 +174,7 @@ impl<'a> Document<'a> {
             let parent = self.node(self.node(id).parent());
             let parent_ns = parent.namespace();
             let at_point = match parent.tag_token() {
-                TagId::NONE => false,
+                NONE => false,
                 tag => {
                     let name = self.tag_name_lower(tag).to_ascii_lowercase();
                     let svg_point = matches!(name.as_ref(), "foreignobject" | "desc" | "title");

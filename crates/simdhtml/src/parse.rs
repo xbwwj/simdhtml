@@ -102,7 +102,6 @@ mod tests {
     use super::*;
     use crate::character_reference::decode_character_references;
     use crate::document::flags::DocumentFlags;
-    use crate::document::id::NodeId;
     use crate::document::namespace::Namespace;
     use crate::document::node::NodeKind;
     use crate::tokenizer::AttrQuote;
@@ -119,7 +118,7 @@ mod tests {
     }
 
     /// Outer HTML bytes of a node: element tags or character data.
-    fn outer<'a>(doc: &'a Document<'_>, id: NodeId) -> &'a [u8] {
+    fn outer<'a>(doc: &'a Document<'_>, id: u32) -> &'a [u8] {
         let node = doc.node(id);
         match node.kind() {
             NodeKind::Document => &doc.input,
@@ -131,14 +130,13 @@ mod tests {
     }
 
     /// Concatenated character data of a subtree.
-    fn text_content(doc: &Document<'_>, id: NodeId) -> String {
+    fn text_content(doc: &Document<'_>, id: u32) -> String {
         let node = doc.node(id);
         if node.is_text() {
             return doc.text(id).into_owned();
         }
         let mut out = String::new();
-        for child in id.get()..node.subtree_end().get() {
-            let child = NodeId::new(child);
+        for child in id..node.subtree_end() {
             if doc.node(child).is_text() {
                 out.push_str(&doc.text(child));
             }
@@ -178,10 +176,10 @@ mod tests {
                 "7:p:14..17:end9",
             ]
         );
-        assert_eq!(text_content(&d, NodeId::new(4)), "hiyo");
-        assert_eq!(outer(&d, NodeId::new(4)), b"<div><p>hi</p><p>yo</p></div>");
-        assert_eq!(outer(&d, NodeId::new(5)), b"<p>hi</p>");
-        assert_eq!(d.text(NodeId::new(6)), "hi");
+        assert_eq!(text_content(&d, 4), "hiyo");
+        assert_eq!(outer(&d, 4), b"<div><p>hi</p><p>yo</p></div>");
+        assert_eq!(outer(&d, 5), b"<p>hi</p>");
+        assert_eq!(d.text(6), "hi");
     }
 
     #[test]
@@ -201,7 +199,7 @@ mod tests {
             .iter()
             .position(|n| n.is_element() && d.tag_name(n.tag_token()) == "br")
             .unwrap();
-        assert_eq!(outer(&d, NodeId::new(br as u32)), b"<br>");
+        assert_eq!(outer(&d, br as u32), b"<br>");
     }
 
     #[test]
@@ -212,7 +210,7 @@ mod tests {
             .iter()
             .position(|n| n.is_element() && d.tag_name(n.tag_token()) == "a")
             .expect("anchor");
-        let tag = d.node(NodeId::new(anchor as u32)).tag_token();
+        let tag = d.node(anchor as u32).tag_token();
         let range = d.tags.token(tag).attr_range.clone();
         assert_eq!(range.len(), 3);
         let value = |a: u32| {
@@ -225,7 +223,7 @@ mod tests {
         assert_eq!(value(range.start + 1), "a < b");
         assert_eq!(d.attrs.quote[range.start as usize + 2], AttrQuote::Empty);
         let text = d.nodes.iter().position(|n| n.is_text()).expect("text");
-        assert_eq!(&*d.text(NodeId::new(text as u32)), "x");
+        assert_eq!(&*d.text(text as u32), "x");
     }
 
     #[test]
@@ -249,9 +247,9 @@ mod tests {
     fn raw_text_is_not_entity_decoded() {
         let d = doc("<script>a &amp; b</script><p>x &amp; y</p>");
         let script_text = d.nodes.iter().position(|n| n.is_text()).unwrap();
-        assert_eq!(&*d.text(NodeId::new(script_text as u32)), "a &amp; b");
+        assert_eq!(&*d.text(script_text as u32), "a &amp; b");
         let p_text = d.nodes.iter().rposition(|n| n.is_text()).unwrap();
-        assert_eq!(&*d.text(NodeId::new(p_text as u32)), "x & y");
+        assert_eq!(&*d.text(p_text as u32), "x & y");
     }
 
     #[test]
@@ -261,7 +259,7 @@ mod tests {
             d.nodes
                 .iter()
                 .position(|n| n.is_element() && d.tag_name(n.tag_token()) == name)
-                .map(|id| NodeId::new(id as u32))
+                .map(|id| id as u32)
                 .expect("element")
         };
         assert_eq!(outer(&d, find("li")), b"<li>a");
@@ -276,7 +274,7 @@ mod tests {
             .iter()
             .enumerate()
             .filter(|(_, n)| n.is_text())
-            .map(|(i, _)| d.text(NodeId::new(i as u32)).into_owned())
+            .map(|(i, _)| d.text(i as u32).into_owned())
             .collect();
         assert_eq!(texts.len(), 2);
         assert_eq!(texts[0], "a & b", "title is RCDATA: decoded");
@@ -326,6 +324,6 @@ mod tests {
     #[test]
     fn ns_html_is_used_by_default() {
         let d = doc("<p>x");
-        assert_eq!(d.node(NodeId::new(1)).namespace(), Namespace::HTML);
+        assert_eq!(d.node(1).namespace(), Namespace::HTML);
     }
 }

@@ -1,4 +1,3 @@
-use super::id::{NodeId, TagId};
 use crate::tokenizer::TagToken;
 
 /// Tag tokens and the parallel columns that point at them.
@@ -9,7 +8,7 @@ pub struct TagTable {
     pub tokens: Vec<TagToken>,
 
     /// Element node created for each start tag token, indexed like `tokens`.
-    pub element: Vec<NodeId>,
+    pub element: Vec<u32>,
 
     /// Adjusted tag name index per tag token (`0` = keep the source spelling).
     ///
@@ -46,7 +45,7 @@ impl TagTable {
     }
 
     #[inline]
-    pub fn token(&self, tag: TagId) -> &TagToken {
-        &self.tokens[tag.index()]
+    pub fn token(&self, tag: u32) -> &TagToken {
+        &self.tokens[tag as usize]
     }
 }

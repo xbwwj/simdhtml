@@ -1,9 +1,9 @@
 use std::ops::Range;
 
 use crate::document::Document;
+use crate::document::{NONE, ROOT};
 use crate::document::attr::AttrTable;
 use crate::document::flags::{DiagnosticKind, DocumentFlags};
-use crate::document::id::{NodeId, TagId};
 use crate::document::namespace::Namespace;
 use crate::document::tag::TagTable;
 use crate::document::tape::{NodeRecordInit, NodeTape};
@@ -216,7 +216,7 @@ pub(crate) fn build_with<'a>(
     // merge step below copies them along with the rest of the row.
     let mut attr_name_override = vec![0u8; tokens.attr_name_start.len()];
     for (tag_index, &element) in builder.tag_element.iter().enumerate() {
-        if element == NodeId::NONE {
+        if element == NONE {
             continue;
         }
         let ns = builder.nodes.namespace_of(element);
@@ -238,7 +238,6 @@ pub(crate) fn build_with<'a>(
     // followed by the missing ones.
     let source_tag_count_now = tokens.tags.len();
     for (dest_node, src) in merges {
-        let dest_node = NodeId::new(dest_node);
         // The destination is a node id: for an implied `html`/`body` element
         // there is no tag token of its own, so find the tag token that created
         // it (`tag_element` also covers the implied ones).
@@ -282,7 +281,7 @@ pub(crate) fn build_with<'a>(
         let mut all: Vec<u32> = dest_range.clone().collect();
         all.extend(missing);
         for attr in all {
-            tokens.attr_tag.push(TagId::new(dest));
+            tokens.attr_tag.push(dest);
             tokens
                 .attr_name_start
                 .push(tokens.attr_name_start[attr as usize]);
@@ -319,7 +318,7 @@ pub(crate) fn build_with<'a>(
     }
     let mut tag_element = std::mem::take(&mut builder.tag_element);
     tokens.tags.extend(builder.implied_tags);
-    tag_element.resize(tokens.tags.len(), NodeId::NONE);
+    tag_element.resize(tokens.tags.len(), NONE);
     for _ in 0..builder.implied_literals.len() {
         tokens.tag_name_start.push(0);
         tokens.tag_name_len.push(0);
@@ -388,15 +387,15 @@ fn map_markup_flags(flags: MarkupFlags) -> DocumentFlags {
 
 struct TreeBuilder {
     nodes: NodeTape,
-    stack: Vec<NodeId>,
-    last_child: Vec<NodeId>,
-    tag_element: Vec<NodeId>,
+    stack: Vec<u32>,
+    last_child: Vec<u32>,
+    tag_element: Vec<u32>,
     implied_tags: Vec<TagToken>,
     implied_literals: Vec<Option<&'static str>>,
     source_tag_count: usize,
     /// `(tag token, final node)` for the second and later elements emitted from
     /// one start tag (adoption agency, formatting reconstruction).
-    extra_tag_elements: Vec<(TagId, NodeId)>,
+    extra_tag_elements: Vec<(u32, u32)>,
 }
 
 impl TreeBuilder {
@@ -404,17 +403,17 @@ impl TreeBuilder {
         let mut nodes = NodeTape::with_capacity(node_capacity);
         nodes.push(NodeRecordInit::document(input_len));
         let mut stack = Vec::with_capacity(64);
-        stack.push(NodeId::ROOT);
+        stack.push(ROOT);
         // Only open elements need a "last child" cursor.  Keeping these
         // parallel to the open stack (instead of one slot per node) avoids two
         // O(nodes) vector pushes and random writes for every text node.
         let mut last_child = Vec::with_capacity(64);
-        last_child.push(NodeId::NONE);
+        last_child.push(NONE);
         Self {
             nodes,
             stack,
             last_child,
-            tag_element: vec![NodeId::NONE; tag_count],
+            tag_element: vec![NONE; tag_count],
             implied_tags: Vec::new(),
             implied_literals: Vec::new(),
             source_tag_count: tag_count,
@@ -422,9 +421,9 @@ impl TreeBuilder {
         }
     }
 
-    fn start_tag(&mut self, tag_token: TagId, span: Range<u32>, ns: Namespace) -> NodeId {
+    fn start_tag(&mut self, tag_token: u32, span: Range<u32>, ns: Namespace) -> u32 {
         let id = self.insert_element(tag_token, span, ns);
-        self.tag_element[tag_token.index()] = id;
+        self.tag_element[tag_token as usize] = id;
         id
     }
 
@@ -433,8 +432,8 @@ impl TreeBuilder {
         name: &'static str,
         span: Range<u32>,
         ns: Namespace,
-    ) -> NodeId {
-        let tag_token = TagId::new((self.source_tag_count + self.implied_tags.len()) as u32);
+    ) -> u32 {
+        let tag_token = (self.source_tag_count + self.implied_tags.len()) as u32;
         let id = self.insert_element(tag_token, span.clone(), ns);
         self.implied_tags.push(TagToken {
             span,
@@ -455,10 +454,10 @@ impl TreeBuilder {
             return;
         };
         debug_assert!(
-            id != NodeId::ROOT,
+            id != ROOT,
             "tree construction must not close the Document node"
         );
-        let subtree_end = NodeId::new(self.nodes.len() as u32);
+        let subtree_end = self.nodes.len() as u32;
         self.nodes.set_subtree_end(id, subtree_end);
         // An element's `outer_end` is only written here, once, so there is
         // nothing to keep the maximum with: reading the old value was a random
@@ -468,14 +467,14 @@ impl TreeBuilder {
         self.last_child.pop();
     }
 
-    fn insert_element(&mut self, tag_token: TagId, span: Range<u32>, ns: Namespace) -> NodeId {
+    fn insert_element(&mut self, tag_token: u32, span: Range<u32>, ns: Namespace) -> u32 {
         let parent = *self.stack.last().expect("root is always open");
         let id = self
             .nodes
             .push(NodeRecordInit::element(span, tag_token, ns, parent));
         self.append_child(parent, id);
         self.stack.push(id);
-        self.last_child.push(NodeId::NONE);
+        self.last_child.push(NONE);
         id
     }
 
@@ -497,11 +496,11 @@ impl TreeBuilder {
         self.append_child(parent, id);
     }
 
-    fn append_child(&mut self, parent: NodeId, child: NodeId) {
+    fn append_child(&mut self, parent: u32, child: u32) {
         debug_assert_eq!(self.stack.last().copied(), Some(parent));
         let frame = self.stack.len() - 1;
         let previous_last = self.last_child[frame];
-        if previous_last == NodeId::NONE {
+        if previous_last == NONE {
             self.nodes.set_first_child(parent, child);
         } else {
             self.nodes.set_next_sibling(previous_last, child);
@@ -510,17 +509,17 @@ impl TreeBuilder {
     }
 
     fn finish(&mut self, input_len: u32) {
-        let subtree_end = NodeId::new(self.nodes.len() as u32);
+        let subtree_end = self.nodes.len() as u32;
         for &node in self.stack.iter().rev() {
-            if self.nodes.subtree_end_of(node) == NodeId::NONE {
+            if self.nodes.subtree_end_of(node) == NONE {
                 self.nodes.set_subtree_end(node, subtree_end);
             }
             let outer_end = self.nodes.outer_end_of(node).max(input_len);
             self.nodes.set_outer_end(node, outer_end);
         }
-        self.nodes.set_outer_end(NodeId::ROOT, input_len);
-        if self.nodes.subtree_end_of(NodeId::ROOT) == NodeId::NONE {
-            self.nodes.set_subtree_end(NodeId::ROOT, subtree_end);
+        self.nodes.set_outer_end(ROOT, input_len);
+        if self.nodes.subtree_end_of(ROOT) == NONE {
+            self.nodes.set_subtree_end(ROOT, subtree_end);
         }
     }
 }
@@ -537,10 +536,10 @@ mod tests {
         let n = doc.nodes.len();
         assert!(n > 0);
         for raw in 0..n {
-            let id = NodeId::new(raw as u32);
+            let id = raw as u32;
             let node = doc.node(id);
             if raw == 0 {
-                assert_eq!(node.parent(), NodeId::NONE);
+                assert_eq!(node.parent(), NONE);
                 continue;
             }
             assert!(
@@ -562,7 +561,7 @@ mod tests {
             // Children are contiguous and in id order.
             let mut child = node.first_child();
             let mut last = None;
-            while child != NodeId::NONE {
+            while child != NONE {
                 assert_eq!(doc.node(child).parent(), id);
                 assert!(child > id && child < node.subtree_end());
                 if let Some(last) = last {
@@ -621,13 +620,13 @@ mod tests {
             assert_preorder(&spec);
         }
 
-        fn nth(doc: &crate::document::Document<'_>, name: &str, n: usize) -> NodeId {
+        fn nth(doc: &crate::document::Document<'_>, name: &str, n: usize) -> u32 {
             doc.nodes
                 .iter()
                 .enumerate()
                 .filter(|(_, node)| node.is_element() && doc.tag_name(node.tag_token()) == name)
                 .nth(n)
-                .map(|(id, _)| NodeId::new(id as u32))
+                .map(|(id, _)| id as u32)
                 .expect("element")
         }
 

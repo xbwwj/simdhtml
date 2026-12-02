@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::id::{NodeId, TagId};
+use super::NONE;
 use super::namespace::Namespace;
 use super::tape::{DOCTYPE_BIT, KIND_MASK, NodeTape, RAW_TEXT_BIT};
 
@@ -8,7 +8,7 @@ use super::tape::{DOCTYPE_BIT, KIND_MASK, NodeTape, RAW_TEXT_BIT};
 #[derive(Clone, Copy, Debug)]
 pub struct Node<'a> {
     pub(crate) tape: &'a NodeTape,
-    pub(crate) id: NodeId,
+    pub(crate) id: u32,
 }
 
 impl Node<'_> {
@@ -56,28 +56,28 @@ impl Node<'_> {
     }
 
     #[inline]
-    pub fn parent(&self) -> NodeId {
+    pub fn parent(&self) -> u32 {
         self.tape.record[self.tape.idx(self.id)].parent
     }
 
     #[inline]
-    pub fn first_child(&self) -> NodeId {
+    pub fn first_child(&self) -> u32 {
         self.tape.record[self.tape.idx(self.id)].first_child
     }
 
     #[inline]
-    pub fn next_sibling(&self) -> NodeId {
+    pub fn next_sibling(&self) -> u32 {
         self.tape.record[self.tape.idx(self.id)].next_sibling
     }
 
-    pub fn prev_element_sibling(&self) -> NodeId {
+    pub fn prev_element_sibling(&self) -> u32 {
         let parent = self.parent();
-        if parent == NodeId::NONE {
-            return NodeId::NONE;
+        if parent == NONE {
+            return NONE;
         }
-        let mut prev = NodeId::NONE;
+        let mut prev = NONE;
         let mut child = self.tape.record[self.tape.idx(parent)].first_child;
-        while child != NodeId::NONE && child != self.id {
+        while child != NONE && child != self.id {
             if self.tape.kind[self.tape.idx(child)] & KIND_MASK == NodeKind::Element.bits() {
                 prev = child;
             }
@@ -87,7 +87,7 @@ impl Node<'_> {
     }
 
     #[inline]
-    pub fn subtree_end(&self) -> NodeId {
+    pub fn subtree_end(&self) -> u32 {
         self.tape.record[self.tape.idx(self.id)].subtree_end
     }
 
@@ -97,7 +97,7 @@ impl Node<'_> {
     }
 
     #[inline]
-    pub fn tag_token(&self) -> TagId {
+    pub fn tag_token(&self) -> u32 {
         self.tape.record[self.tape.idx(self.id)].tag_token
     }
 

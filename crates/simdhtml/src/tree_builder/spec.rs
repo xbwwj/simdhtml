@@ -1,7 +1,6 @@
 use super::*;
 use crate::document::flags::{Diagnostic, DiagnosticKind};
 use crate::document::namespace::Namespace;
-
 use super::tag_sets::*;
 
 /// Insertion modes, named as in the specification.
@@ -361,7 +360,7 @@ type TreeResult = (
     Vec<Diagnostic>,
     Vec<u8>,
     Vec<(u32, u32)>,
-    Vec<(TagId, NodeId)>,
+    Vec<(u32, u32)>,
 );
 
 pub(super) fn build(
@@ -604,7 +603,7 @@ fn build_without_repair(
         let name = &input[name_start..name_end];
         if matches!(token.kind, TagKind::Start) {
             builder.start_tag(
-                TagId::new(tag),
+                tag,
                 span.clone(),
                 super::raw_mode_namespace(name),
             );
@@ -3775,17 +3774,17 @@ impl SpecTree<'_> {
                     // A clone does not own its token: `tag_element` keeps the
                     // original element, and the clone is indexed separately.
                     Name::Token(tag) if clone.is_some() => {
-                        builder.insert_element(TagId::new(tag), node.span.clone(), node.ns)
+                        builder.insert_element(tag, node.span.clone(), node.ns)
                     }
                     Name::Token(tag) => {
-                        builder.start_tag(TagId::new(tag), node.span.clone(), node.ns)
+                        builder.start_tag(tag, node.span.clone(), node.ns)
                     }
                     Name::Implied(name) => {
                         builder.insert_implied_element(name, node.span.clone(), node.ns)
                     }
                 };
                 if let Some(tag) = clone {
-                    builder.extra_tag_elements.push((TagId::new(tag), emitted));
+                    builder.extra_tag_elements.push((tag, emitted));
                 }
                 let mut end = node.end;
                 let mut child = node.first_child;

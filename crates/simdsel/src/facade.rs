@@ -5,8 +5,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use simdhtml::document::Document;
-use simdhtml::document::id::NodeId;
+use simdhtml::document::{ROOT, Document};
 use simdhtml::document::node::NodeKind;
 use simdhtml::parse::{EncodingMode, ParseOptions};
 
@@ -38,7 +37,7 @@ enum Item {
 #[derive(Clone, Debug)]
 pub(crate) struct MutationState {
     detached: Option<BitSet>,
-    roots: Vec<NodeId>,
+    roots: Vec<u32>,
     root_mask: Option<BitSet>,
     len: usize,
     epoch: u64,
@@ -61,21 +60,21 @@ impl MutationState {
     }
 
     #[inline]
-    fn is_detached(&self, node: NodeId) -> bool {
+    fn is_detached(&self, node: u32) -> bool {
         self.detached
             .as_ref()
-            .is_some_and(|detached| detached.get(node))
+            .is_some_and(|detached| detached.get(node as usize))
     }
 
-    fn mark_subtree(&mut self, root: NodeId, end: NodeId) {
+    fn mark_subtree(&mut self, root: u32, end: u32) {
         let detached = self.detached.get_or_insert_with(|| BitSet::new(self.len));
-        for index in root.index()..end.index() {
-            detached.set(NodeId::new(index as u32));
+        for index in root..end {
+            detached.set(index as usize);
         }
         self.roots.push(root);
         self.root_mask
             .get_or_insert_with(|| BitSet::new(self.len))
-            .set(root);
+            .set(root as usize);
         self.epoch += 1;
     }
 }
@@ -93,7 +92,7 @@ impl MutationState {
 #[derive(Clone, Debug)]
 pub struct Selector<'a> {
     doc: Rc<Document<'a>>,
-    roots: Vec<NodeId>,
+    roots: Vec<u32>,
     items: Vec<Item>,
     /// Derived query data (masks, child index) shared by every query from this
     /// selector.  A function of the document, not of `roots`, so it stays valid
@@ -119,7 +118,7 @@ impl<'a> Selector<'a> {
         let mutation = Rc::new(RefCell::new(MutationState::new(doc.nodes.len())));
         Self {
             doc: Rc::new(doc),
-            roots: vec![NodeId::ROOT],
+            roots: vec![ROOT],
             items: vec![root],
             cache: Rc::new(QueryCache::root()),
             mutation,
@@ -183,7 +182,7 @@ impl<'a> Selector<'a> {
     }
 
     /// Current search roots.
-    pub fn roots(&self) -> &[NodeId] {
+    pub fn roots(&self) -> &[u32] {
         &self.roots
     }
 
@@ -420,7 +419,7 @@ impl<'a> Selector<'a> {
 
     /// The node id of a single-node selector.  `None` for scalars and empty
     /// result sets.
-    pub fn node_id(&self) -> Option<NodeId> {
+    pub fn node_id(&self) -> Option<u32> {
         match self.items.first()? {
             Item::Record(record) => Some(record.node),
             Item::Text(_) => None,
@@ -428,12 +427,12 @@ impl<'a> Selector<'a> {
     }
 
     /// Whether `node` has been dropped from the document.
-    pub fn is_detached(&self, node: NodeId) -> bool {
+    pub fn is_detached(&self, node: u32) -> bool {
         self.mutation.borrow().is_detached(node)
     }
 
     /// A selector rooted at one node, sharing the document and mutation state.
-    pub fn at(&self, node: NodeId) -> Self {
+    pub fn at(&self, node: u32) -> Self {
         let record = match self.doc.node(node).kind() {
             NodeKind::Element => element_record(&self.doc, node),
             NodeKind::Document => MatchRecord {
@@ -486,14 +485,14 @@ impl<'a> Selector<'a> {
                 return Err(DropError::PseudoElement);
             }
             let node = self.doc.node(record.node);
-            if record.node == NodeId::ROOT || node.parent() == NodeId::ROOT {
+            if record.node == ROOT || node.parent() == ROOT {
                 return Err(DropError::Root);
             }
             let mut mutation = self.mutation.borrow_mut();
             if mutation
                 .root_mask
                 .as_ref()
-                .is_some_and(|roots| roots.get(record.node))
+                .is_some_and(|roots| roots.get(record.node as usize))
             {
                 return Err(DropError::Root);
             }
@@ -517,7 +516,7 @@ impl<'a> Selector<'a> {
         }
     }
 
-    fn text_content(&self, node: NodeId) -> String {
+    fn text_content(&self, node: u32) -> String {
         let mutation = self.mutation.borrow();
         if !mutation.is_active() {
             return crate::access::text_content(&self.doc, node);
@@ -528,8 +527,7 @@ impl<'a> Selector<'a> {
         }
         let root_detached = mutation.is_detached(node);
         let mut out = String::new();
-        for index in node.get()..current.subtree_end().get() {
-            let child = NodeId::new(index);
+        for child in node..current.subtree_end() {
             if !root_detached && mutation.is_detached(child) {
                 continue;
             }
@@ -541,7 +539,7 @@ impl<'a> Selector<'a> {
     }
 
     /// Source bytes of `node`, with every dropped descendant span excised.
-    fn serialize_node(&self, node: NodeId) -> String {
+    fn serialize_node(&self, node: u32) -> String {
         let current = self.doc.node(node);
         if !current.is_element() {
             return self.doc.text(node).into_owned();
@@ -557,8 +555,8 @@ impl<'a> Selector<'a> {
             .iter()
             .filter(|&&root| {
                 root != node
-                    && root.index() > node.index()
-                    && root.index() < current.subtree_end().index()
+                    && root > node
+                    && root < current.subtree_end()
             })
             .map(|&root| {
                 let dropped = self.doc.node(root);
@@ -633,7 +631,7 @@ impl<'a> From<Document<'a>> for Selector<'a> {
 }
 
 /// One match record for an element node.
-fn element_record(doc: &Document<'_>, id: NodeId) -> MatchRecord {
+fn element_record(doc: &Document<'_>, id: u32) -> MatchRecord {
     let node = doc.node(id);
     MatchRecord {
         node: id,
@@ -650,7 +648,7 @@ fn document_record(doc: &Document<'_>) -> MatchRecord {
     match root_element(doc) {
         Some(id) => element_record(doc, id),
         None => MatchRecord {
-            node: NodeId::ROOT,
+            node: ROOT,
             kind: MatchKind::Element,
             span: 0..0,
             outer_end: 0,

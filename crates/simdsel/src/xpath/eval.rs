@@ -8,10 +8,10 @@ use crate::mask::tag_code_mask;
 /// Last id of the text run starting at `id`, or `None` for a single node.
 /// Adjacent text siblings are one node in the XPath data model and are
 /// consecutive ids with the same parent.
-pub(super) fn text_run(doc: &Document<'_>, id: NodeId) -> Option<NodeId> {
+pub(super) fn text_run(doc: &Document<'_>, id: u32) -> Option<u32> {
     let parent = doc.node(id).parent();
     let mut last = id;
-    while let Some(next) = (last + 1 < NodeId::new(doc.nodes.len() as u32)).then_some(last + 1) {
+    while let Some(next) = (last + 1 < doc.nodes.len() as u32).then_some(last + 1) {
         let node = doc.node(next);
         if !node.is_text() || node.parent() != parent {
             break;
@@ -23,21 +23,20 @@ pub(super) fn text_run(doc: &Document<'_>, id: NodeId) -> Option<NodeId> {
 
 /// Whether this text node is outside the root element: XPath's root node has no
 /// text children, though the tape keeps that text.
-fn outside_root(doc: &Document<'_>, id: NodeId) -> bool {
-    doc.node(id).parent() == NodeId::ROOT
+fn outside_root(doc: &Document<'_>, id: u32) -> bool {
+    doc.node(id).parent() == ROOT
 }
 
 /// Is this text node the continuation of a run whose first node is its
 /// preceding sibling?
-fn text_continuation(doc: &Document<'_>, id: NodeId) -> bool {
-    if id == NodeId::ROOT {
+fn text_continuation(doc: &Document<'_>, id: u32) -> bool {
+    if id == ROOT {
         return false;
     }
     let previous = doc.node(id - 1);
     previous.is_text() && previous.parent() == doc.node(id).parent()
 }
-use simdhtml::document::Document;
-use simdhtml::document::id::NodeId;
+use simdhtml::document::{NONE, ROOT, Document};
 use simdhtml::document::node::NodeKind;
 
 /// Evaluation context: the context node plus its position and set size, which
@@ -186,11 +185,11 @@ impl Evaluator<'_, '_> {
         // Cloned elements share their start tag's token, so they are not in
         // `tags.element`; the adoption agency can create them.
         for &(tag, node) in self.doc.extra_tag_elements() {
-            if self.doc.tags.code[tag.index()] == code {
-                mask.set(node);
+            if self.doc.tags.code[tag as usize] == code {
+                mask.set(node as usize);
             }
         }
-        let ids: Vec<NodeId> = mask.iter_set().collect();
+        let ids: Vec<u32> = mask.iter_set().map(|i| i as u32).collect();
 
         let mut out = Vec::new();
         for ctx in contexts {
@@ -293,7 +292,7 @@ impl Evaluator<'_, '_> {
                 } else {
                     let mut out = Vec::new();
                     let mut sibling = self.doc.node(node.node_id()).next_sibling();
-                    while sibling != NodeId::NONE {
+                    while sibling != NONE {
                         out.push(self.ref_of(sibling));
                         sibling = self.doc.node(sibling).next_sibling();
                     }
@@ -307,7 +306,7 @@ impl Evaluator<'_, '_> {
                     let parent = self.doc.node(node.node_id()).parent();
                     let mut out = Vec::new();
                     let mut child = self.doc.node(parent).first_child();
-                    while child != NodeId::NONE && child != node.node_id() {
+                    while child != NONE && child != node.node_id() {
                         out.push(self.ref_of(child));
                         child = self.doc.node(child).next_sibling();
                     }
@@ -329,7 +328,7 @@ impl Evaluator<'_, '_> {
         }
         let mut out = Vec::new();
         let mut child = self.doc.node(node.node_id()).first_child();
-        while child != NodeId::NONE {
+        while child != NONE {
             out.push(self.ref_of(child));
             child = self.doc.node(child).next_sibling();
         }
@@ -344,14 +343,14 @@ impl Evaluator<'_, '_> {
         if !matches!(node.kind(), RefKind::Element | RefKind::Document) {
             return Vec::new();
         }
-        let start = node.node_id().get() + 1;
-        let end = self.doc.node(node.node_id()).subtree_end().get();
+        let start = node.node_id() + 1;
+        let end = self.doc.node(node.node_id()).subtree_end();
         (start..end)
-            .map(|id| self.ref_of(NodeId::new(id)))
+            .map(|id| self.ref_of(id))
             .collect()
     }
 
-    fn ref_of(&self, id: NodeId) -> NodeRef {
+    fn ref_of(&self, id: u32) -> NodeRef {
         match self.doc.node(id).kind() {
             NodeKind::Document => NodeRef::document(),
             NodeKind::Element => NodeRef::element(id),
@@ -710,7 +709,6 @@ impl Evaluator<'_, '_> {
                 let mut out = Vec::new();
                 if !tokens.is_empty() {
                     for id in 0..self.doc.nodes.len() as u32 {
-                        let id = NodeId::new(id);
                         if !self.doc.node(id).is_element() {
                             continue;
                         }
@@ -770,7 +768,7 @@ impl Evaluator<'_, '_> {
                 break;
             }
             let parent = record.parent();
-            current = (parent != NodeId::NONE).then_some(parent);
+            current = (parent != NONE).then_some(parent);
         }
         false
     }

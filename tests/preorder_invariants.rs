@@ -11,8 +11,7 @@
 //! cargo test -p simdhtml-tests --features quick --test preorder_invariants -- --ignored
 //! ```
 
-use simdhtml::document::Document;
-use simdhtml::document::id::NodeId;
+use simdhtml::document::{NONE, Document};
 use simdhtml::document::node::NodeKind;
 use simdhtml::parse::{ParseOptions, RepairMode};
 use simdhtml_data::{Dataset, SamplePolicy};
@@ -30,12 +29,11 @@ fn policy() -> SamplePolicy {
 }
 
 fn check_preorder(doc: &Document<'_>, path: &std::path::Path) {
-    for raw in 0..doc.nodes.len() as u32 {
-        let id = NodeId::new(raw);
+    for id in 0..doc.nodes.len() as u32 {
         let node = doc.node(id);
         let end = node.subtree_end();
         assert!(
-            end.index() <= doc.nodes.len(),
+            end as usize <= doc.nodes.len(),
             "{}: node {id} subtree_end {end} out of range",
             path.display()
         );
@@ -46,7 +44,7 @@ fn check_preorder(doc: &Document<'_>, path: &std::path::Path) {
         );
         let mut child = node.first_child();
         let mut previous = None;
-        while child != NodeId::NONE {
+        while child != NONE {
             assert!(
                 child > id && child < end,
                 "{}: child {child} of {id} outside [{}, {end})",

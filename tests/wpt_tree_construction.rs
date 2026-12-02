@@ -42,8 +42,7 @@ use std::fs;
 use std::path::Path;
 
 use simdhtml::character_reference::decode_character_references;
-use simdhtml::document::Document;
-use simdhtml::document::id::NodeId;
+use simdhtml::document::{NONE, ROOT, Document};
 use simdhtml::document::namespace::Namespace;
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::text::{normalize_newlines, replace_nulls};
@@ -407,7 +406,7 @@ fn processing_instruction(input: &[u8], span: core::ops::Range<u32>) -> Option<S
     }
 }
 
-fn simdhtml_node(doc: &Document, id: NodeId) -> TNode {
+fn simdhtml_node(doc: &Document, id: u32) -> TNode {
     let node = doc.node(id);
     match node.kind() {
         NodeKind::Element => {
@@ -426,7 +425,7 @@ fn simdhtml_node(doc: &Document, id: NodeId) -> TNode {
             attrs.sort();
             let mut children = Vec::new();
             let mut child = node.first_child();
-            while child != NodeId::NONE {
+            while child != NONE {
                 children.push(simdhtml_node(doc, child));
                 child = doc.node(child).next_sibling();
             }
@@ -482,8 +481,8 @@ fn simdhtml_node(doc: &Document, id: NodeId) -> TNode {
 
 fn simdhtml_tree(doc: &Document) -> Vec<TNode> {
     let mut out = Vec::new();
-    let mut child = doc.node(NodeId::ROOT).first_child();
-    while child != NodeId::NONE {
+    let mut child = doc.node(ROOT).first_child();
+    while child != NONE {
         out.push(simdhtml_node(doc, child));
         child = doc.node(child).next_sibling();
     }

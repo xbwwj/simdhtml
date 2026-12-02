@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 
 use simdhtml::document::Document;
-use simdhtml::document::id::NodeId;
 
 use crate::error::Result;
 use crate::projection::Projection;
@@ -23,7 +22,7 @@ pub fn select(doc: &Document<'_>, selector: &SelectorList) -> Result<Vec<MatchRe
 pub fn select_within_cache(
     doc: &Document<'_>,
     selector: &SelectorList,
-    roots: &[NodeId],
+    roots: &[u32],
     cache: &QueryCache,
 ) -> Result<Vec<MatchRecord>> {
     Eval::new(doc, cache).select(selector, Some(roots))
@@ -33,7 +32,7 @@ pub fn select_within_cache(
 pub fn select_as_within_cache<'a, P: Projection>(
     doc: &'a Document<'_>,
     selector: &SelectorList,
-    roots: &[NodeId],
+    roots: &[u32],
     cache: &QueryCache,
 ) -> Result<P::Output<'a>> {
     let ctx = Eval::new(doc, cache);

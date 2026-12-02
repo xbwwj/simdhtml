@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 
-use simdhtml::document::Document;
-use simdhtml::document::id::{NO_ATTR, NodeId, TagId};
+use simdhtml::document::{NONE, Document};
 
 use crate::access::{attr_name, attr_value};
 
@@ -18,37 +17,37 @@ pub enum RefKind {
     Attribute,
 }
 
-/// A node in an XPath node-set: elements and text by preorder [`NodeId`],
+/// A node in an XPath node-set: elements and text by preorder index,
 /// attributes by owning element plus flat attribute index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeRef {
     kind: RefKind,
-    id: NodeId,
+    id: u32,
     attr: u32,
 }
 
 impl NodeRef {
-    pub(crate) fn new(kind: RefKind, id: NodeId, attr: u32) -> Self {
+    pub(crate) fn new(kind: RefKind, id: u32, attr: u32) -> Self {
         Self { kind, id, attr }
     }
 
     /// The document node (for callers that need a context node).
     pub fn document() -> Self {
-        Self::new(RefKind::Document, NodeId::new(0), NO_ATTR)
+        Self::new(RefKind::Document, 0, NONE)
     }
 
     /// An element reference.
-    pub fn element(id: NodeId) -> Self {
-        Self::new(RefKind::Element, id, NO_ATTR)
+    pub fn element(id: u32) -> Self {
+        Self::new(RefKind::Element, id, NONE)
     }
 
     /// A text-node reference.
-    pub fn text(id: NodeId) -> Self {
-        Self::new(RefKind::Text, id, NO_ATTR)
+    pub fn text(id: u32) -> Self {
+        Self::new(RefKind::Text, id, NONE)
     }
 
     /// An attribute-node reference (owned by element `id`, flat index `attr`).
-    pub fn attribute(id: NodeId, attr: u32) -> Self {
+    pub fn attribute(id: u32, attr: u32) -> Self {
         Self::new(RefKind::Attribute, id, attr)
     }
 
@@ -58,7 +57,7 @@ impl NodeRef {
     }
 
     /// The preorder id of the node, or of the owning element for attributes.
-    pub fn node_id(self) -> NodeId {
+    pub fn node_id(self) -> u32 {
         self.id
     }
 
@@ -69,7 +68,7 @@ impl NodeRef {
 
     /// Document-order key: preorder id, with attributes sorting right after
     /// their element.
-    pub(crate) fn order_key(self) -> (NodeId, u32) {
+    pub(crate) fn order_key(self) -> (u32, u32) {
         match self.kind {
             RefKind::Attribute => (self.id, self.attr + 1),
             _ => (self.id, 0),
@@ -88,8 +87,8 @@ impl NodeRef {
                 None => doc.text(self.id),
                 Some(last) => {
                     let mut out = String::new();
-                    for id in self.id.get()..=last.get() {
-                        out.push_str(&doc.text(NodeId::new(id)));
+                    for id in self.id..=last {
+                        out.push_str(&doc.text(id));
                     }
                     Cow::Owned(out)
                 }
@@ -99,7 +98,7 @@ impl NodeRef {
             // before/after the root element is not in the XPath data model.
             RefKind::Document => {
                 let root = doc.node(self.id).first_child();
-                if root == NodeId::NONE {
+                if root == NONE {
                     Cow::Borrowed("")
                 } else {
                     Cow::Owned(crate::access::text_content(doc, root))
@@ -114,7 +113,7 @@ impl NodeRef {
         match self.kind {
             RefKind::Element => {
                 let tag = doc.node(self.id).tag_token();
-                if tag == TagId::NONE {
+                if tag == NONE {
                     ""
                 } else {
                     doc.tag_name(tag)

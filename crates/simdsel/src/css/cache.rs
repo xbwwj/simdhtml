@@ -2,7 +2,6 @@ use std::cell::{OnceCell, RefCell};
 
 use rustc_hash::FxHashMap;
 use simdhtml::document::Document;
-use simdhtml::document::id::NodeId;
 
 use crate::bitset::BitSet;
 
@@ -10,7 +9,7 @@ use super::ast::Compound;
 
 #[derive(Debug)]
 pub(super) struct ChildIndex {
-    pub(super) children: Vec<NodeId>,
+    pub(super) children: Vec<u32>,
     pub(super) child_start: Vec<u32>,
     pub(super) element_child_count: Vec<u32>,
     pub(super) element_index: Vec<u32>,
@@ -78,11 +77,11 @@ impl QueryCache {
     /// increasing id order.
     pub(super) fn child_index(&self, doc: &Document<'_>, n: usize) -> &ChildIndex {
         self.child_index.get_or_init(|| {
-            let node = |id: u32| doc.node(NodeId::new(id));
+            let node = |id: u32| doc.node(id);
             let kept = |id: u32| {
                 self.detached
                     .as_ref()
-                    .is_none_or(|detached| !detached.get(NodeId::new(id)))
+                    .is_none_or(|detached| !detached.get(id as usize))
             };
             let mut child_start = vec![0u32; n + 1];
             for id in 1..n as u32 {
@@ -90,8 +89,8 @@ impl QueryCache {
                     continue;
                 }
                 let parent = node(id).parent();
-                if parent.index() < n {
-                    child_start[parent.index()] += 1;
+                if (parent as usize) < n {
+                    child_start[parent as usize] += 1;
                 }
             }
             // Prefix sum: counts become start offsets.
@@ -103,7 +102,7 @@ impl QueryCache {
             }
             child_start[n] = sum;
 
-            let mut children = vec![NodeId::new(0); sum as usize];
+            let mut children = vec![0; sum as usize];
             let mut cursor = child_start.clone();
             let mut element_child_count = vec![0u32; n];
             let mut element_index = vec![0u32; n];
@@ -111,15 +110,15 @@ impl QueryCache {
                 if !kept(id) {
                     continue;
                 }
-                let parent = node(id).parent();
-                if parent.index() >= n {
+                let parent = node(id).parent() as usize;
+                if parent >= n {
                     continue;
                 }
-                children[cursor[parent.index()] as usize] = NodeId::new(id);
-                cursor[parent.index()] += 1;
+                children[cursor[parent] as usize] = id;
+                cursor[parent] += 1;
                 if node(id).is_element() {
-                    element_child_count[parent.index()] += 1;
-                    element_index[id as usize] = element_child_count[parent.index()];
+                    element_child_count[parent] += 1;
+                    element_index[id as usize] = element_child_count[parent];
                 }
             }
 

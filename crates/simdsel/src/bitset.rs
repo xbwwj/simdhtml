@@ -1,6 +1,5 @@
-use simdhtml::document::id::NodeId;
-
-/// A bitset whose bit `i` corresponds to node id `i`.
+/// Bit `i` is position `i` of whatever index space the caller masks over; the
+/// selector engines use preorder node ids.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BitSet {
     words: Vec<u64>,
@@ -23,20 +22,17 @@ impl BitSet {
         self.words.iter().all(|&w| w == 0)
     }
 
-    pub fn set(&mut self, id: NodeId) {
-        let id = id.index();
+    pub fn set(&mut self, id: usize) {
         debug_assert!(id < self.len);
         self.words[id / 64] |= 1u64 << (id % 64);
     }
 
-    pub fn clear(&mut self, id: NodeId) {
-        let id = id.index();
+    pub fn clear(&mut self, id: usize) {
         debug_assert!(id < self.len);
         self.words[id / 64] &= !(1u64 << (id % 64));
     }
 
-    pub fn get(&self, id: NodeId) -> bool {
-        let id = id.index();
+    pub fn get(&self, id: usize) -> bool {
         debug_assert!(id < self.len);
         (self.words[id / 64] >> (id % 64)) & 1 != 0
     }
@@ -79,7 +75,7 @@ impl BitSet {
         self.words.iter().map(|w| w.count_ones()).sum()
     }
 
-    pub fn iter_set(&self) -> impl Iterator<Item = NodeId> + '_ {
+    pub fn iter_set(&self) -> impl Iterator<Item = usize> + '_ {
         SetBits {
             words: &self.words,
             taken: 0,
@@ -110,15 +106,15 @@ struct SetBits<'a> {
 }
 
 impl Iterator for SetBits<'_> {
-    type Item = NodeId;
+    type Item = usize;
 
     #[inline]
-    fn next(&mut self) -> Option<NodeId> {
+    fn next(&mut self) -> Option<Self::Item> {
         loop {
             if self.bits != 0 {
                 let offset = self.bits.trailing_zeros();
                 self.bits &= self.bits - 1;
-                return Some(NodeId::new(((self.taken - 1) * 64) as u32 + offset));
+                return Some(((self.taken - 1) * 64) + offset as usize);
             }
             let (&word, rest) = self.words.split_first()?;
             self.words = rest;
@@ -132,49 +128,42 @@ impl Iterator for SetBits<'_> {
 mod tests {
     use super::*;
 
-    fn id(index: u32) -> NodeId {
-        NodeId::new(index)
-    }
-
     #[test]
     fn set_get_iter() {
         let mut b = BitSet::new(130);
-        b.set(id(0));
-        b.set(id(63));
-        b.set(id(64));
-        b.set(id(129));
-        assert_eq!(
-            b.iter_set().collect::<Vec<_>>(),
-            vec![id(0), id(63), id(64), id(129)]
-        );
+        b.set(0);
+        b.set(63);
+        b.set(64);
+        b.set(129);
+        assert_eq!(b.iter_set().collect::<Vec<_>>(), vec![0, 63, 64, 129]);
         assert_eq!(b.count_ones(), 4);
-        assert!(b.get(id(64)));
-        assert!(!b.get(id(65)));
+        assert!(b.get(64));
+        assert!(!b.get(65));
     }
 
     #[test]
     fn iter_set_skips_empty_words() {
         let mut b = BitSet::new(200);
         assert_eq!(b.iter_set().next(), None);
-        b.set(id(0));
-        b.set(id(191));
-        assert_eq!(b.iter_set().collect::<Vec<_>>(), vec![id(0), id(191)]);
+        b.set(0);
+        b.set(191);
+        assert_eq!(b.iter_set().collect::<Vec<_>>(), vec![0, 191]);
     }
 
     #[test]
     fn boolean_ops() {
         let mut a = BitSet::new(70);
         let mut b = BitSet::new(70);
-        a.set(id(1));
-        a.set(id(65));
-        b.set(id(65));
+        a.set(1);
+        a.set(65);
+        b.set(65);
         a.and_assign(&b);
-        assert_eq!(a.iter_set().collect::<Vec<_>>(), vec![id(65)]);
+        assert_eq!(a.iter_set().collect::<Vec<_>>(), vec![65]);
         a.or_assign(&b);
         assert_eq!(a.count_ones(), 1);
         a.not_assign();
         assert_eq!(a.count_ones(), 69);
-        assert!(!a.get(id(65)));
-        assert!(a.get(id(0)) && a.get(id(69)));
+        assert!(!a.get(65));
+        assert!(a.get(0) && a.get(69));
     }
 }

@@ -1,10 +1,9 @@
-use super::id::TagId;
 use crate::tokenizer::AttrQuote;
 
 /// Attribute spans and their owning tag, in source order.
 #[derive(Clone, Debug, Default)]
 pub struct AttrTable {
-    pub tag: Vec<TagId>,
+    pub tag: Vec<u32>,
     pub name_start: Vec<u32>,
     pub name_len: Vec<u16>,
     pub value_start: Vec<u32>,

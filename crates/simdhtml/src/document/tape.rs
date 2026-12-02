@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::id::{NodeId, TagId};
+use super::NONE;
 use super::namespace::{NS_MASK, NS_SHIFT, Namespace};
 use super::node::{Node, NodeKind};
 
@@ -46,18 +46,18 @@ impl NodeTape {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = Node<'_>> + ExactSizeIterator + '_ {
         (0..self.len()).map(move |id| Node {
             tape: self,
-            id: NodeId::new(id as u32),
+            id: id as u32,
         })
     }
 
     /// Appends a node from a public [`NodeSpec`]; used by the mutable backend's
     /// snapshot rebuild.  The parser itself uses the crate-private `push`.
-    pub fn push_spec(&mut self, spec: NodeSpec) -> NodeId {
+    pub fn push_spec(&mut self, spec: NodeSpec) -> u32 {
         self.push(spec.into())
     }
 
-    pub(crate) fn push(&mut self, init: NodeRecordInit) -> NodeId {
-        let id = NodeId::new(self.record.len() as u32);
+    pub(crate) fn push(&mut self, init: NodeRecordInit) -> u32 {
+        let id = self.record.len() as u32;
         self.kind.push(
             init.kind.bits()
                 | if init.raw_text { RAW_TEXT_BIT } else { 0 }
@@ -66,12 +66,12 @@ impl NodeTape {
         );
         self.record.push(NodeRecord {
             parent: init.parent,
-            first_child: NodeId::NONE,
-            next_sibling: NodeId::NONE,
+            first_child: NONE,
+            next_sibling: NONE,
             subtree_end: if matches!(init.kind, NodeKind::Text | NodeKind::Comment) {
-                NodeId::new(id.get() + 1)
+                id + 1
             } else {
-                NodeId::NONE
+                NONE
             },
             span: init.span,
             tag_token: init.tag_token,
@@ -81,40 +81,40 @@ impl NodeTape {
     }
 
     #[inline]
-    pub(crate) fn idx(&self, id: NodeId) -> usize {
-        debug_assert!(id.index() < self.len(), "node id out of bounds");
-        id.index()
+    pub(crate) fn idx(&self, id: u32) -> usize {
+        debug_assert!((id as usize) < self.len(), "node id out of bounds");
+        id as usize
     }
 
     /// Element namespace; [`Namespace::HTML`] for text and document nodes.
-    pub fn namespace_of(&self, id: NodeId) -> Namespace {
+    pub fn namespace_of(&self, id: u32) -> Namespace {
         Namespace::from_bits((self.kind[self.idx(id)] & NS_MASK) >> NS_SHIFT)
     }
 
-    pub(crate) fn outer_end_of(&self, id: NodeId) -> u32 {
+    pub(crate) fn outer_end_of(&self, id: u32) -> u32 {
         self.record[self.idx(id)].outer_end
     }
 
-    pub(crate) fn subtree_end_of(&self, id: NodeId) -> NodeId {
+    pub(crate) fn subtree_end_of(&self, id: u32) -> u32 {
         self.record[self.idx(id)].subtree_end
     }
 
-    pub fn set_subtree_end(&mut self, id: NodeId, end: NodeId) {
+    pub fn set_subtree_end(&mut self, id: u32, end: u32) {
         let i = self.idx(id);
         self.record[i].subtree_end = end;
     }
 
-    pub fn set_outer_end(&mut self, id: NodeId, end: u32) {
+    pub fn set_outer_end(&mut self, id: u32, end: u32) {
         let i = self.idx(id);
         self.record[i].outer_end = end;
     }
 
-    pub fn set_first_child(&mut self, id: NodeId, child: NodeId) {
+    pub fn set_first_child(&mut self, id: u32, child: u32) {
         let i = self.idx(id);
         self.record[i].first_child = child;
     }
 
-    pub fn set_next_sibling(&mut self, id: NodeId, next: NodeId) {
+    pub fn set_next_sibling(&mut self, id: u32, next: u32) {
         let i = self.idx(id);
         self.record[i].next_sibling = next;
     }
@@ -123,12 +123,12 @@ impl NodeTape {
 /// Per-node fields other than [`NodeTape::kind`].
 #[derive(Clone, Debug)]
 pub struct NodeRecord {
-    pub(crate) parent: NodeId,
-    pub(crate) first_child: NodeId,
-    pub(crate) next_sibling: NodeId,
-    pub(crate) subtree_end: NodeId,
+    pub(crate) parent: u32,
+    pub(crate) first_child: u32,
+    pub(crate) next_sibling: u32,
+    pub(crate) subtree_end: u32,
     pub(crate) span: Range<u32>,
-    pub(crate) tag_token: TagId,
+    pub(crate) tag_token: u32,
     pub(crate) outer_end: u32,
 }
 
@@ -137,9 +137,9 @@ pub struct NodeRecord {
 pub struct NodeSpec {
     pub kind: NodeKind,
     pub ns: Namespace,
-    pub parent: NodeId,
+    pub parent: u32,
     pub span: Range<u32>,
-    pub tag_token: TagId,
+    pub tag_token: u32,
     pub outer_end: u32,
     pub raw_text: bool,
     pub doctype: bool,
@@ -163,9 +163,9 @@ impl From<NodeSpec> for NodeRecordInit {
 /// Everything needed to append one node; lives on the builder stack only.
 pub(crate) struct NodeRecordInit {
     kind: NodeKind,
-    parent: NodeId,
+    parent: u32,
     span: Range<u32>,
-    tag_token: TagId,
+    tag_token: u32,
     outer_end: u32,
     raw_text: bool,
     /// Set on [`NodeKind::Comment`] nodes that came from a doctype.
@@ -179,9 +179,9 @@ impl NodeRecordInit {
         Self {
             kind: NodeKind::Document,
             ns: Namespace::HTML,
-            parent: NodeId::NONE,
+            parent: NONE,
             span: 0..0,
-            tag_token: TagId::NONE,
+            tag_token: NONE,
             outer_end: input_len,
             raw_text: false,
             doctype: false,
@@ -190,9 +190,9 @@ impl NodeRecordInit {
 
     pub(crate) fn element(
         span: Range<u32>,
-        tag_token: TagId,
+        tag_token: u32,
         ns: Namespace,
-        parent: NodeId,
+        parent: u32,
     ) -> Self {
         Self {
             kind: NodeKind::Element,
@@ -206,27 +206,27 @@ impl NodeRecordInit {
         }
     }
 
-    pub(crate) fn text(span: Range<u32>, parent: NodeId, raw_text: bool) -> Self {
+    pub(crate) fn text(span: Range<u32>, parent: u32, raw_text: bool) -> Self {
         Self {
             kind: NodeKind::Text,
             ns: Namespace::HTML,
             parent,
             outer_end: span.end,
             span,
-            tag_token: TagId::NONE,
+            tag_token: NONE,
             raw_text,
             doctype: false,
         }
     }
 
-    pub(crate) fn comment(span: Range<u32>, parent: NodeId, doctype: bool) -> Self {
+    pub(crate) fn comment(span: Range<u32>, parent: u32, doctype: bool) -> Self {
         Self {
             kind: NodeKind::Comment,
             ns: Namespace::HTML,
             parent,
             outer_end: span.end,
             span,
-            tag_token: TagId::NONE,
+            tag_token: NONE,
             raw_text: false,
             doctype,
         }

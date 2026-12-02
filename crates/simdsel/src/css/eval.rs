@@ -1,7 +1,6 @@
 use std::cell::{Cell, OnceCell};
 
-use simdhtml::document::Document;
-use simdhtml::document::id::{NodeId, TagId};
+use simdhtml::document::{NONE, ROOT, Document};
 use simdhtml::document::node::NodeKind;
 
 use crate::bitset::BitSet;
@@ -65,7 +64,7 @@ pub(crate) struct Eval<'a> {
     cache: &'a QueryCache,
     scope: OnceCell<BitSet>,
     scope_detached: Cell<bool>,
-    root_element: Option<NodeId>,
+    root_element: Option<u32>,
 }
 
 impl<'a> Eval<'a> {
@@ -73,8 +72,8 @@ impl<'a> Eval<'a> {
         let n = doc.nodes.len();
 
         let mut root_element = None;
-        let mut child = doc.node(NodeId::ROOT).first_child();
-        while child != NodeId::NONE {
+        let mut child = doc.node(ROOT).first_child();
+        while child != NONE {
             let node = doc.node(child);
             if node.is_element() {
                 root_element = Some(child);
@@ -103,8 +102,8 @@ impl<'a> Eval<'a> {
     }
 
     #[inline]
-    fn is_detached(&self, id: NodeId) -> bool {
-        self.detached().is_some_and(|detached| detached.get(id))
+    fn is_detached(&self, id: u32) -> bool {
+        self.detached().is_some_and(|detached| detached.get(id as usize))
     }
 
     /// Remove dropped nodes unless the query is scoped inside a dropped subtree.
@@ -117,15 +116,14 @@ impl<'a> Eval<'a> {
         }
     }
 
-    fn text_content(&self, id: NodeId) -> String {
+    fn text_content(&self, id: u32) -> String {
         let node = self.doc.node(id);
         if node.is_text() {
             return self.doc.text(id).into_owned();
         }
         let root_detached = self.is_detached(id);
         let mut out = String::new();
-        for index in id.get()..node.subtree_end().get() {
-            let child = NodeId::new(index);
+        for child in id..node.subtree_end() {
             if !root_detached && self.is_detached(child) {
                 continue;
             }
@@ -142,31 +140,31 @@ impl<'a> Eval<'a> {
         self.scope.get_or_init(|| {
             let mut mask = BitSet::new(self.n);
             if let Some(root) = self.root_element {
-                mask.set(root);
+                mask.set(root as usize);
             }
             mask
         })
     }
 
-    fn set_scope(&self, roots: Option<&[NodeId]>) {
+    fn set_scope(&self, roots: Option<&[u32]>) {
         self.scope_detached
             .set(roots.is_some_and(|roots| roots.iter().any(|&root| self.is_detached(root))));
         let mut mask = BitSet::new(self.n);
         match roots {
             None => {
                 if let Some(root) = self.root_element {
-                    mask.set(root);
+                    mask.set(root as usize);
                 }
             }
             Some(roots) => {
                 for &root in roots {
                     let node = self.doc.node(root);
                     if node.is_element() {
-                        mask.set(root);
+                        mask.set(root as usize);
                     } else if node.kind() == NodeKind::Document
                         && let Some(root_element) = self.root_element
                     {
-                        mask.set(root_element);
+                        mask.set(root_element as usize);
                     }
                 }
             }
@@ -177,13 +175,13 @@ impl<'a> Eval<'a> {
     pub(super) fn mask_for(
         &self,
         selector: &SelectorList,
-        roots: Option<&[NodeId]>,
+        roots: Option<&[u32]>,
     ) -> Result<BitSet> {
         self.set_scope(roots);
         let mut mask = self.selector_mask(selector, 0)?;
         self.live_filter(&mut mask);
         if let Some(roots) = roots
-            && !(roots.len() == 1 && roots[0] == NodeId::ROOT)
+            && !(roots.len() == 1 && roots[0] == ROOT)
         {
             let include_scope =
                 selector_has_scope(selector) || selector_starts_with_implied_universal(selector);
@@ -192,27 +190,23 @@ impl<'a> Eval<'a> {
                 let node = self.doc.node(root);
                 if node.kind() == NodeKind::Document {
                     for id in 1..self.n as u32 {
-                        allowed.set(NodeId::new(id));
+                        allowed.set(id as usize);
                     }
                 } else if node.is_element() {
                     // Chained selectors search descendants, not the root itself.
                     if include_scope {
-                        allowed.set(root);
+                        allowed.set(root as usize);
                     }
-                    for id in
-                        root.get() + 1..node.subtree_end().min(NodeId::new(self.n as u32)).get()
-                    {
-                        let id = NodeId::new(id);
-                        allowed.set(id);
+                    let end = node.subtree_end().min(self.n as u32);
+                    for id in root + 1..end {
+                        allowed.set(id as usize);
                     }
-                } else if node.parent() != NodeId::NONE {
+                } else if node.parent() != NONE {
                     let parent = self.doc.node(node.parent());
                     if parent.is_element() {
-                        for id in node.parent().get() + 1
-                            ..parent.subtree_end().min(NodeId::new(self.n as u32)).get()
-                        {
-                            let id = NodeId::new(id);
-                            allowed.set(id);
+                        let end = parent.subtree_end().min(self.n as u32);
+                        for id in node.parent() + 1..end {
+                            allowed.set(id as usize);
                         }
                     }
                 }
@@ -225,7 +219,7 @@ impl<'a> Eval<'a> {
     /// Turns an element mask into records, applying a trailing pseudo-element.
     pub(crate) fn records_for(&self, scope: &SelectorList, mask: &BitSet) -> Vec<MatchRecord> {
         let mut out = Vec::new();
-        for id in mask.iter_set() {
+        for id in mask.iter_set().map(|i| i as u32) {
             out.push(element_record(self.doc, id));
         }
 
@@ -251,7 +245,7 @@ impl<'a> Eval<'a> {
     pub(super) fn select(
         &self,
         selector: &SelectorList,
-        roots: Option<&[NodeId]>,
+        roots: Option<&[u32]>,
     ) -> Result<Vec<MatchRecord>> {
         let mask = self.mask_for(selector, roots)?;
         Ok(self.records_for(selector, &mask))
@@ -279,9 +273,10 @@ impl<'a> Eval<'a> {
         if complex.combinators.is_empty() {
             return self.compound_mask(&complex.compounds[0], depth);
         }
-        let mut current: Vec<NodeId> = self
+        let mut current: Vec<u32> = self
             .compound_mask(&complex.compounds[0], depth)?
             .iter_set()
+            .map(|i| i as u32)
             .collect();
         for (i, combinator) in complex.combinators.iter().enumerate() {
             // A pseudo-element with no compound of its own (`A ::text`) hangs
@@ -296,7 +291,7 @@ impl<'a> Eval<'a> {
         }
         let mut mask = BitSet::new(self.n);
         for id in current {
-            mask.set(id);
+            mask.set(id as usize);
         }
         Ok(mask)
     }
@@ -305,10 +300,10 @@ impl<'a> Eval<'a> {
     /// from `subtree_end` and the child links (no global bitmaps).
     fn relation_windows(
         &self,
-        set: &[NodeId],
+        set: &[u32],
         combinator: Combinator,
         include_self: bool,
-    ) -> Vec<(NodeId, NodeId)> {
+    ) -> Vec<(u32, u32)> {
         let mut windows = Vec::new();
         match combinator {
             Combinator::Descendant => {
@@ -317,7 +312,7 @@ impl<'a> Eval<'a> {
                         .doc
                         .node(id)
                         .subtree_end()
-                        .min(NodeId::new(self.n as u32));
+                        .min(self.n as u32);
                     let start = if include_self { id } else { id + 1 };
                     if start < end {
                         windows.push((start, end));
@@ -327,7 +322,7 @@ impl<'a> Eval<'a> {
             Combinator::Child => {
                 for &id in set {
                     let mut child = self.doc.node(id).first_child();
-                    while child != NodeId::NONE {
+                    while child != NONE {
                         if !self.is_detached(child) {
                             windows.push((child, child + 1));
                         }
@@ -338,12 +333,12 @@ impl<'a> Eval<'a> {
             Combinator::Adjacent => {
                 for &id in set {
                     let mut next = self.doc.node(id).next_sibling();
-                    while next != NodeId::NONE
+                    while next != NONE
                         && (self.is_detached(next) || !self.doc.node(next).is_element())
                     {
                         next = self.doc.node(next).next_sibling();
                     }
-                    if next != NodeId::NONE {
+                    if next != NONE {
                         windows.push((next, next + 1));
                     }
                 }
@@ -351,7 +346,7 @@ impl<'a> Eval<'a> {
             Combinator::GeneralSibling => {
                 for &id in set {
                     let mut next = self.doc.node(id).next_sibling();
-                    while next != NodeId::NONE {
+                    while next != NONE {
                         if !self.is_detached(next) {
                             windows.push((next, next + 1));
                         }
@@ -366,9 +361,9 @@ impl<'a> Eval<'a> {
     fn compound_points_in_windows(
         &self,
         compound: &Compound,
-        windows: &[(NodeId, NodeId)],
+        windows: &[(u32, u32)],
         depth: usize,
-    ) -> Result<Vec<NodeId>> {
+    ) -> Result<Vec<u32>> {
         let candidates = compound
             .tag
             .as_ref()
@@ -377,9 +372,10 @@ impl<'a> Eval<'a> {
         let skip_tag = compound.tag.is_some();
         let mut points = Vec::new();
         for &(start, end) in windows {
-            for id in start.get()..end.get() {
-                let id = NodeId::new(id);
-                if self.is_detached(id) || candidates.as_ref().is_some_and(|c| !c.get(id)) {
+            for id in start..end {
+                let dropped = self.is_detached(id);
+                let outside = candidates.as_ref().is_some_and(|c| !c.get(id as usize));
+                if dropped || outside {
                     continue;
                 }
                 let node = self.doc.node(id);
@@ -393,12 +389,12 @@ impl<'a> Eval<'a> {
         if !compound.pseudos.is_empty() {
             let mut mask = BitSet::new(self.n);
             for &id in &points {
-                mask.set(id);
+                mask.set(id as usize);
             }
             for pseudo in &compound.pseudos {
                 self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref(), depth)?;
             }
-            points = mask.iter_set().collect();
+            points = mask.iter_set().map(|i| i as u32).collect();
         }
         Ok(points)
     }
@@ -435,10 +431,10 @@ impl<'a> Eval<'a> {
             let hit = if code == 0 {
                 self.doc.tag_name_lower(tag).eq_ignore_ascii_case(name)
             } else {
-                self.doc.tags.code[tag.index()] == code
+                self.doc.tags.code[tag as usize] == code
             };
             if hit {
-                mask.set(node);
+                mask.set(node as usize);
             }
         }
     }
@@ -457,14 +453,14 @@ impl<'a> Eval<'a> {
             self.doc.attrs.name_start.len(),
             name,
             |a| {
-                let tag = self.doc.attrs.tag[a].index();
+                let tag = self.doc.attrs.tag[a] as usize;
                 self.doc.tags.element[tag]
             },
             &mut mask,
         );
         for &(_, node) in self.doc.extra_tag_elements() {
             if crate::access::find_attr_bytes(self.doc, node, name.as_bytes()).is_some() {
-                mask.set(node);
+                mask.set(node as usize);
             }
         }
         self.cache.put_attr_mask(name.to_string(), mask.clone());
@@ -523,25 +519,25 @@ impl<'a> Eval<'a> {
         let mut mask = BitSet::new(self.n);
 
         if let Some(tag) = &compound.tag {
-            for id in self.tag_mask(tag).iter_set() {
+            for id in self.tag_mask(tag).iter_set().map(|i| i as u32) {
                 if !self.is_detached(id) && self.matches_static(id, compound, true) {
-                    mask.set(id);
+                    mask.set(id as usize);
                 }
             }
         } else if let Some(candidates) = self.attr_candidates(compound) {
-            for id in candidates.iter_set() {
+            for id in candidates.iter_set().map(|i| i as u32) {
                 if !self.is_detached(id) && self.matches_static(id, compound, false) {
-                    mask.set(id);
+                    mask.set(id as usize);
                 }
             }
         } else {
             for id in 0..self.n {
-                let id = NodeId::new(id as u32);
+                let id = id as u32;
                 if self.is_detached(id) || !self.doc.node(id).is_element() {
                     continue;
                 }
                 if self.matches_static(id, compound, false) {
-                    mask.set(id);
+                    mask.set(id as usize);
                 }
             }
         }
@@ -556,7 +552,7 @@ impl<'a> Eval<'a> {
         Ok(mask)
     }
 
-    fn matches_static(&self, id: NodeId, compound: &Compound, skip_tag: bool) -> bool {
+    fn matches_static(&self, id: u32, compound: &Compound, skip_tag: bool) -> bool {
         let node = self.doc.node(id);
         if !skip_tag
             && let Some(tag) = &compound.tag
@@ -616,33 +612,33 @@ impl<'a> Eval<'a> {
     }
 
     /// Case-insensitive tag-name test against source spelling.
-    fn is_tag(&self, id: NodeId, name: &[u8]) -> bool {
+    fn is_tag(&self, id: u32, name: &[u8]) -> bool {
         let tag = self.doc.node(id).tag_token();
-        if tag == TagId::NONE {
+        if tag == NONE {
             return false;
         }
         let actual = self.doc.tag_name(tag);
         actual.len() == name.len() && actual.as_bytes().eq_ignore_ascii_case(name)
     }
 
-    fn has_attr(&self, id: NodeId, name: &str) -> bool {
+    fn has_attr(&self, id: u32, name: &str) -> bool {
         crate::access::find_attr(self.doc, id, name).is_some()
     }
 
     /// `:link`: `a`, `area` or `link` carrying an `href`.
-    fn is_link(&self, id: NodeId) -> bool {
+    fn is_link(&self, id: u32) -> bool {
         self.has_attr(id, "href")
             && (self.is_tag(id, b"a") || self.is_tag(id, b"area") || self.is_tag(id, b"link"))
     }
 
     /// `:checked`: a checked `input`, or a selected `option`.
-    fn is_checked(&self, id: NodeId) -> bool {
+    fn is_checked(&self, id: u32) -> bool {
         (self.is_tag(id, b"input") && self.has_attr(id, "checked"))
             || (self.is_tag(id, b"option") && self.has_attr(id, "selected"))
     }
 
     /// Elements an HTML `disabled` attribute applies to.
-    fn is_disableable(&self, id: NodeId) -> bool {
+    fn is_disableable(&self, id: u32) -> bool {
         self.is_tag(id, b"button")
             || self.is_tag(id, b"fieldset")
             || self.is_tag(id, b"input")
@@ -654,7 +650,7 @@ impl<'a> Eval<'a> {
 
     /// `:disabled`: the `disabled` attribute, or an ancestor `fieldset` with
     /// one (the "first legend child" exception is not modelled).
-    fn is_disabled(&self, id: NodeId) -> bool {
+    fn is_disabled(&self, id: u32) -> bool {
         if !self.is_disableable(id) {
             return false;
         }
@@ -663,14 +659,14 @@ impl<'a> Eval<'a> {
         }
         if self.is_tag(id, b"option")
             && let parent = self.doc.node(id).parent()
-            && parent != NodeId::NONE
+            && parent != NONE
             && self.is_tag(parent, b"optgroup")
             && self.has_attr(parent, "disabled")
         {
             return true;
         }
         let mut current = self.doc.node(id).parent();
-        while current != NodeId::NONE {
+        while current != NONE {
             let node = self.doc.node(current);
             if !node.is_element() {
                 break;
@@ -684,9 +680,9 @@ impl<'a> Eval<'a> {
     }
 
     /// `:lang(x)`: the nearest ancestor-or-self `lang` is `x` or `x-*`.
-    fn lang_matches(&self, id: NodeId, value: &str) -> bool {
+    fn lang_matches(&self, id: u32, value: &str) -> bool {
         let mut current = id;
-        while current != NodeId::NONE {
+        while current != NONE {
             let node = self.doc.node(current);
             if node.is_element()
                 && let Some(attr) = crate::access::find_attr(self.doc, current, "lang")
@@ -744,7 +740,7 @@ impl<'a> Eval<'a> {
             }
             Pseudo::Empty => self.filter(mask, |id| {
                 let mut child = self.doc.node(id).first_child();
-                while child != NodeId::NONE {
+                while child != NONE {
                     if !self.is_detached(child) {
                         return false;
                     }
@@ -803,22 +799,22 @@ impl<'a> Eval<'a> {
     /// against `budget`; `None` means the walk did not fit.
     fn sibling_position_within(
         &self,
-        id: NodeId,
+        id: u32,
         of_type: bool,
         budget: &mut usize,
     ) -> Option<(u32, u32)> {
         let node = self.doc.node(id);
         let parent = node.parent();
-        if parent == id || parent.index() >= self.n {
+        if parent == id || parent as usize >= self.n {
             return Some((0, 0));
         }
         let want = of_type.then(|| {
             let tag = node.tag_token();
-            (self.doc.tags.code[tag.index()], self.doc.tag_name(tag))
+            (self.doc.tags.code[tag as usize], self.doc.tag_name(tag))
         });
         let (mut at, mut total) = (0u32, 0u32);
         let mut child = self.doc.node(parent).first_child();
-        while child != NodeId::NONE {
+        while child != NONE {
             if *budget == 0 {
                 return None;
             }
@@ -833,7 +829,7 @@ impl<'a> Eval<'a> {
                         if *code == 0 {
                             self.doc.tag_name(tag).eq_ignore_ascii_case(name)
                         } else {
-                            self.doc.tags.code[tag.index()] == *code
+                            self.doc.tags.code[tag as usize] == *code
                         }
                     }
                 };
@@ -862,8 +858,8 @@ impl<'a> Eval<'a> {
             return false;
         }
         let mut budget = self.n;
-        let mut plan: Vec<(NodeId, u32, u32)> = Vec::with_capacity(mask.count_ones() as usize);
-        for id in mask.iter_set() {
+        let mut plan: Vec<(u32, u32, u32)> = Vec::with_capacity(mask.count_ones() as usize);
+        for id in mask.iter_set().map(|i| i as u32) {
             match self.sibling_position_within(id, of_type, &mut budget) {
                 Some((at, total)) => plan.push((id, at, total)),
                 None => return false,
@@ -871,7 +867,7 @@ impl<'a> Eval<'a> {
         }
         for (id, at, total) in plan {
             if !keep(at, total) {
-                mask.clear(id);
+                mask.clear(id as usize);
             }
         }
         true
@@ -883,9 +879,9 @@ impl<'a> Eval<'a> {
             return;
         }
         let index = self.child_index();
-        let filter = |id: NodeId| {
-            let at = index.element_index[id.index()];
-            let total = index.element_child_count[self.doc.node(id).parent().index()];
+        let filter = |id: u32| {
+            let at = index.element_index[id as usize];
+            let total = index.element_child_count[self.doc.node(id).parent() as usize];
             position.keep(at, total)
         };
         self.filter(mask, filter);
@@ -896,7 +892,7 @@ impl<'a> Eval<'a> {
             return;
         }
         if tag.is_none() {
-            let ids: Vec<NodeId> = mask.iter_set().collect();
+            let ids: Vec<u32> = mask.iter_set().map(|i| i as u32).collect();
             for id in ids {
                 let (index, total) = self.type_index_by_name(id);
                 let keep = match mode {
@@ -906,7 +902,7 @@ impl<'a> Eval<'a> {
                     OfType::NthLast(a, b) => nth_i64(total as i64 - index as i64 + 1, a, b),
                 };
                 if !keep {
-                    mask.clear(id);
+                    mask.clear(id as usize);
                 }
             }
             return;
@@ -921,7 +917,7 @@ impl<'a> Eval<'a> {
                     .iter()
                     .filter(|&&child| {
                         self.doc.node(child).is_element()
-                            && type_mask.as_ref().is_none_or(|m| m.get(child))
+                            && type_mask.as_ref().is_none_or(|m| m.get(child as usize))
                     })
                     .count() as u32
             } else {
@@ -932,11 +928,11 @@ impl<'a> Eval<'a> {
                 if !self.doc.node(child).is_element() {
                     continue;
                 }
-                if !type_mask.as_ref().is_some_and(|m| m.get(child)) {
+                if !type_mask.as_ref().is_some_and(|m| m.get(child as usize)) {
                     continue;
                 }
                 count += 1;
-                if !mask.get(child) {
+                if !mask.get(child as usize) {
                     continue;
                 }
                 let keep = match mode {
@@ -946,19 +942,19 @@ impl<'a> Eval<'a> {
                     OfType::NthLast(a, b) => nth_i64(total as i64 - count as i64 + 1, a, b),
                 };
                 if !keep {
-                    mask.clear(child);
+                    mask.clear(child as usize);
                 }
             }
         }
     }
 
-    fn type_index_by_name(&self, id: NodeId) -> (u32, u32) {
+    fn type_index_by_name(&self, id: u32) -> (u32, u32) {
         let node = self.doc.node(id);
         let name = self.doc.tag_name(node.tag_token());
         let mut index = 0u32;
         let mut total = 0u32;
         let mut child = self.doc.node(node.parent()).first_child();
-        while child != NodeId::NONE {
+        while child != NONE {
             let child_node = self.doc.node(child);
             if child_node.is_element()
                 && self
@@ -976,11 +972,11 @@ impl<'a> Eval<'a> {
         (index, total)
     }
 
-    fn filter(&self, mask: &mut BitSet, mut predicate: impl FnMut(NodeId) -> bool) {
-        let ids: Vec<NodeId> = mask.iter_set().collect();
+    fn filter(&self, mask: &mut BitSet, mut predicate: impl FnMut(u32) -> bool) {
+        let ids: Vec<u32> = mask.iter_set().map(|i| i as u32).collect();
         for id in ids {
             if !predicate(id) {
-                mask.clear(id);
+                mask.clear(id as usize);
             }
         }
     }
@@ -989,18 +985,18 @@ impl<'a> Eval<'a> {
     fn ancestors(&self, set: &BitSet) -> BitSet {
         let mut prefix = vec![0u32; self.n + 1];
         for id in 0..self.n {
-            prefix[id + 1] = prefix[id] + u32::from(set.get(NodeId::from(id)));
+            prefix[id + 1] = prefix[id] + u32::from(set.get(id));
         }
 
         let mut out = BitSet::new(self.n);
         for id in 0..self.n {
-            let node = self.doc.node(NodeId::from(id));
+            let node = self.doc.node(id as u32);
             if !node.is_element() {
                 continue;
             }
-            let end = (node.subtree_end().index()).min(self.n);
+            let end = (node.subtree_end() as usize).min(self.n);
             if prefix[end] > prefix[id + 1] {
-                out.set(NodeId::from(id));
+                out.set(id);
             }
         }
         out
@@ -1009,10 +1005,10 @@ impl<'a> Eval<'a> {
     /// `parents(S)` as a scatter over the set bits.
     fn parents(&self, set: &BitSet) -> BitSet {
         let mut out = BitSet::new(self.n);
-        for id in set.iter_set() {
+        for id in set.iter_set().map(|i| i as u32) {
             let parent = self.doc.node(id).parent();
-            if parent != NodeId::NONE {
-                out.set(parent);
+            if parent != NONE {
+                out.set(parent as usize);
             }
         }
         out
@@ -1025,13 +1021,13 @@ impl<'a> Eval<'a> {
         for parent in 0..self.n {
             let start = index.child_start[parent] as usize;
             let end = index.child_start[parent + 1] as usize;
-            let mut prev = NodeId::NONE;
+            let mut prev = NONE;
             for &child in &index.children[start..end] {
                 if !self.doc.node(child).is_element() {
                     continue;
                 }
-                if set.get(child) && prev != NodeId::NONE {
-                    out.set(prev);
+                if set.get(child as usize) && prev != NONE {
+                    out.set(prev as usize);
                 }
                 prev = child;
             }
@@ -1052,9 +1048,9 @@ impl<'a> Eval<'a> {
                     continue;
                 }
                 if seen {
-                    out.set(child);
+                    out.set(child as usize);
                 }
-                if set.get(child) {
+                if set.get(child as usize) {
                     seen = true;
                 }
             }
@@ -1067,7 +1063,7 @@ impl<'a> Eval<'a> {
         match pseudo {
             PseudoElement::Text => {
                 let mut child = self.doc.node(record.node).first_child();
-                while child != NodeId::NONE {
+                while child != NONE {
                     if !self.is_detached(child) && self.doc.node(child).is_text() {
                         out.push(MatchRecord {
                             node: child,
@@ -1132,9 +1128,9 @@ fn complex_has_scope(complex: &Complex) -> bool {
 }
 
 /// The document's root element (first element child of the document node).
-pub fn root_element(doc: &Document<'_>) -> Option<NodeId> {
-    let mut child = doc.node(NodeId::ROOT).first_child();
-    while child != NodeId::NONE {
+pub fn root_element(doc: &Document<'_>) -> Option<u32> {
+    let mut child = doc.node(ROOT).first_child();
+    while child != NONE {
         let node = doc.node(child);
         if node.is_element() {
             return Some(child);
@@ -1144,7 +1140,7 @@ pub fn root_element(doc: &Document<'_>) -> Option<NodeId> {
     None
 }
 
-fn element_record(doc: &Document<'_>, id: NodeId) -> MatchRecord {
+fn element_record(doc: &Document<'_>, id: u32) -> MatchRecord {
     let node = doc.node(id);
     MatchRecord {
         node: id,
@@ -1169,7 +1165,7 @@ pub(crate) fn common_pseudo(selector: &SelectorList) -> Option<PseudoElement> {
 }
 
 #[inline]
-fn matches_attr(doc: &Document<'_>, node: NodeId, pred: &AttrPred) -> bool {
+fn matches_attr(doc: &Document<'_>, node: u32, pred: &AttrPred) -> bool {
     let Some(attr) = crate::access::find_attr(doc, node, &pred.name) else {
         return false;
     };

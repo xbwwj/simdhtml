@@ -1,11 +1,9 @@
 use std::ops::Range;
 
-use simdhtml::document::id::NodeId;
-
 /// One selected item.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MatchRecord {
-    pub node: NodeId,
+    pub node: u32,
     pub kind: MatchKind,
     pub span: Range<u32>,
     pub outer_end: u32,

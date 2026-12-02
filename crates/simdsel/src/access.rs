@@ -2,8 +2,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use simdhtml::character_reference::decode_character_references;
-use simdhtml::document::Document;
-use simdhtml::document::id::{NodeId, TagId};
+use simdhtml::document::{NONE, Document};
 use simdhtml::document::text::replace_nulls;
 
 /// Raw attribute-name bytes (not lowercased, not interned).
@@ -41,9 +40,9 @@ fn decode_span<'a>(doc: &'a Document<'_>, span: Range<usize>) -> Cow<'a, str> {
 }
 
 /// Attribute index range owned by an element; empty for non-elements.
-pub(crate) fn attr_range(doc: &Document<'_>, node: NodeId) -> Range<u32> {
+pub(crate) fn attr_range(doc: &Document<'_>, node: u32) -> Range<u32> {
     let tag = doc.node(node).tag_token();
-    if tag == TagId::NONE {
+    if tag == NONE {
         return 0..0;
     }
     doc.tags.token(tag).attr_range.clone()
@@ -72,12 +71,12 @@ fn name_eq(candidate: &[u8], name: &[u8]) -> bool {
 
 /// First attribute with `name` (HTML keeps the first duplicate).
 #[inline]
-pub(crate) fn find_attr(doc: &Document<'_>, node: NodeId, name: &str) -> Option<u32> {
+pub(crate) fn find_attr(doc: &Document<'_>, node: u32, name: &str) -> Option<u32> {
     find_attr_bytes(doc, node, name.as_bytes())
 }
 
 #[inline]
-pub(crate) fn find_attr_bytes(doc: &Document<'_>, node: NodeId, name: &[u8]) -> Option<u32> {
+pub(crate) fn find_attr_bytes(doc: &Document<'_>, node: u32, name: &[u8]) -> Option<u32> {
     let range = attr_range(doc, node);
     let mut attr = range.start;
     while attr < range.end {
@@ -90,14 +89,13 @@ pub(crate) fn find_attr_bytes(doc: &Document<'_>, node: NodeId, name: &[u8]) -> 
 }
 
 /// Concatenated character data of a subtree, in tree order.
-pub(crate) fn text_content(doc: &Document<'_>, node: NodeId) -> String {
+pub(crate) fn text_content(doc: &Document<'_>, node: u32) -> String {
     let n = doc.node(node);
     if n.is_text() {
         return doc.text(node).into_owned();
     }
     let mut out = String::new();
-    for child in node.get()..n.subtree_end().get() {
-        let child = NodeId::new(child);
+    for child in node..n.subtree_end() {
         if doc.node(child).is_text() {
             out.push_str(&doc.text(child));
         }
@@ -106,7 +104,7 @@ pub(crate) fn text_content(doc: &Document<'_>, node: NodeId) -> String {
 }
 
 /// Original bytes of a node's outer HTML.
-pub(crate) fn outer_html<'a>(doc: &'a Document<'_>, node: NodeId) -> &'a [u8] {
+pub(crate) fn outer_html<'a>(doc: &'a Document<'_>, node: u32) -> &'a [u8] {
     let n = doc.node(node);
     let span = n.span();
     &doc.input[span.start as usize..n.outer_end() as usize]
