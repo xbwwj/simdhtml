@@ -36,8 +36,8 @@ fn text_continuation(doc: &Document<'_>, id: u32) -> bool {
     let previous = doc.node(id - 1);
     previous.is_text() && previous.parent() == doc.node(id).parent()
 }
-use simdhtml::document::{NONE, ROOT, Document};
 use simdhtml::document::node::NodeKind;
+use simdhtml::document::{Document, NONE, ROOT};
 
 /// Evaluation context: the context node plus its position and set size, which
 /// `position()` and `last()` read.
@@ -180,16 +180,16 @@ impl Evaluator<'_, '_> {
         }
         // One mask scan over the tag-code column instead of a per-token walk;
         // `iter_set` is already in document order and without duplicates.
-        let mut mask = BitSet::new(self.doc.nodes.len());
+        let mut mask = BitSet::new_empty(self.doc.nodes.len());
         tag_code_mask(self.doc, code, &mut mask);
         // Cloned elements share their start tag's token, so they are not in
         // `tags.element`; the adoption agency can create them.
         for &(tag, node) in self.doc.extra_tag_elements() {
             if self.doc.tags.code[tag as usize] == code {
-                mask.set(node as usize);
+                mask.insert(node as usize);
             }
         }
-        let ids: Vec<u32> = mask.iter_set().map(|i| i as u32).collect();
+        let ids: Vec<u32> = mask.iter().map(|i| i as u32).collect();
 
         let mut out = Vec::new();
         for ctx in contexts {
@@ -345,9 +345,7 @@ impl Evaluator<'_, '_> {
         }
         let start = node.node_id() + 1;
         let end = self.doc.node(node.node_id()).subtree_end();
-        (start..end)
-            .map(|id| self.ref_of(id))
-            .collect()
+        (start..end).map(|id| self.ref_of(id)).collect()
     }
 
     fn ref_of(&self, id: u32) -> NodeRef {

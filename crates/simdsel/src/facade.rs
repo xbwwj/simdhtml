@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use simdhtml::document::{ROOT, Document};
 use simdhtml::document::node::NodeKind;
+use simdhtml::document::{Document, ROOT};
 use simdhtml::parse::{EncodingMode, ParseOptions};
 
 use crate::bitset::BitSet;
@@ -63,18 +63,20 @@ impl MutationState {
     fn is_detached(&self, node: u32) -> bool {
         self.detached
             .as_ref()
-            .is_some_and(|detached| detached.get(node as usize))
+            .is_some_and(|detached| detached.contains(node as usize))
     }
 
     fn mark_subtree(&mut self, root: u32, end: u32) {
-        let detached = self.detached.get_or_insert_with(|| BitSet::new(self.len));
+        let detached = self
+            .detached
+            .get_or_insert_with(|| BitSet::new_empty(self.len));
         for index in root..end {
-            detached.set(index as usize);
+            detached.insert(index as usize);
         }
         self.roots.push(root);
         self.root_mask
-            .get_or_insert_with(|| BitSet::new(self.len))
-            .set(root as usize);
+            .get_or_insert_with(|| BitSet::new_empty(self.len))
+            .insert(root as usize);
         self.epoch += 1;
     }
 }
@@ -492,7 +494,7 @@ impl<'a> Selector<'a> {
             if mutation
                 .root_mask
                 .as_ref()
-                .is_some_and(|roots| roots.get(record.node as usize))
+                .is_some_and(|roots| roots.contains(record.node as usize))
             {
                 return Err(DropError::Root);
             }
@@ -553,11 +555,7 @@ impl<'a> Selector<'a> {
         let mut ranges: Vec<Range<usize>> = mutation
             .roots
             .iter()
-            .filter(|&&root| {
-                root != node
-                    && root > node
-                    && root < current.subtree_end()
-            })
+            .filter(|&&root| root != node && root > node && root < current.subtree_end())
             .map(|&root| {
                 let dropped = self.doc.node(root);
                 dropped.span().start as usize..dropped.outer_end() as usize

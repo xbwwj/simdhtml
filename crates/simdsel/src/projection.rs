@@ -68,7 +68,7 @@ impl Projection for Count {
             let cache = QueryCache::root();
             Ok(Eval::new(doc, &cache).records_for(selector, &mask).len())
         } else {
-            Ok(mask.count_ones() as usize)
+            Ok(mask.count())
         }
     }
 }

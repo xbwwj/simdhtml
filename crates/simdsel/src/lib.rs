@@ -107,7 +107,6 @@ pub use xpath::value::{NodeRef, RefKind, Value};
 pub use simdhtml::document::Document;
 pub use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
 
-/// The types most programs need.
 pub mod prelude {
     pub use crate::projection::{Count, Html, Projection, Texts};
     pub use crate::{Document, Error, Result, Selector, Value, XPath};

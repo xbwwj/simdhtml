@@ -1,125 +1,138 @@
-/// Bit `i` is position `i` of whatever index space the caller masks over; the
-/// selector engines use preorder node ids.
+/// A fixed-size bitset.
+///
+/// Currently we use a fully dense representation. We may switch to mixed/sparse representation
+/// if they prove to be more efficient for our case (e.g. cache line), or switch to `roaring`.
+///
+/// The method names and semantics follow `rustc_index::bit_set::DenseBitSet`.
+///
+/// Operations involving an element panic if the element is outside the domain; operations
+/// involving two bitsets panic if their domain sizes differ.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BitSet {
-    words: Vec<u64>,
-    len: usize,
+    domain_size: usize,
+    words: Box<[u64]>,
 }
 
 impl BitSet {
-    pub fn new(len: usize) -> Self {
+    /// Gets the domain size.
+    pub const fn domain_size(&self) -> usize {
+        self.domain_size
+    }
+
+    /// Creates a new, empty bitset with a given `domain_size`.
+    pub fn new_empty(domain_size: usize) -> Self {
         Self {
-            words: vec![0; len.div_ceil(64)],
-            len,
+            words: vec![0; domain_size.div_ceil(64)].into_boxed_slice(),
+            domain_size,
         }
     }
 
-    pub const fn len(&self) -> usize {
-        self.len
+    /// Clear all elements.
+    pub fn clear(&mut self) {
+        self.words.fill(0);
     }
 
+    /// Count the number of set bits in the set.
+    pub fn count(&self) -> usize {
+        self.words.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
+    /// Is this set empty?
     pub fn is_empty(&self) -> bool {
         self.words.iter().all(|&w| w == 0)
     }
 
-    pub fn set(&mut self, id: usize) {
-        debug_assert!(id < self.len);
-        self.words[id / 64] |= 1u64 << (id % 64);
+    /// Returns `true` if this bitset contains `value`.
+    ///
+    /// # Panics
+    ///
+    /// If `value` is outside this bitset's domain.
+    #[inline]
+    pub fn contains(&self, value: usize) -> bool {
+        assert!(value < self.domain_size);
+        (self.words[value / 64] >> (value % 64)) & 1 != 0
     }
 
-    pub fn clear(&mut self, id: usize) {
-        debug_assert!(id < self.len);
-        self.words[id / 64] &= !(1u64 << (id % 64));
+    /// Insert `value`. Returns whether the set has changed.
+    #[inline]
+    pub fn insert(&mut self, value: usize) -> bool {
+        assert!(value < self.domain_size);
+        let word = &mut self.words[value / 64];
+        let old = *word;
+        *word = old | (1u64 << (value % 64));
+        *word != old
     }
 
-    pub fn get(&self, id: usize) -> bool {
-        debug_assert!(id < self.len);
-        (self.words[id / 64] >> (id % 64)) & 1 != 0
+    /// Remove `value`. Returns whether the set has changed.
+    #[inline]
+    pub fn remove(&mut self, value: usize) -> bool {
+        assert!(value < self.domain_size);
+        let word = &mut self.words[value / 64];
+        let old = *word;
+        *word = old & !(1u64 << (value % 64));
+        *word != old
     }
 
-    pub fn and_assign(&mut self, other: &Self) {
-        for (a, b) in self.words.iter_mut().zip(&other.words) {
-            *a &= *b;
-        }
+    /// Sets `self = self | other`. Returns whether `self` was modified.
+    pub fn union(&mut self, other: &Self) -> bool {
+        assert_eq!(self.domain_size, other.domain_size);
+        update_words(&mut self.words, &other.words, |a, b| a | b)
     }
 
-    pub fn or_assign(&mut self, other: &Self) {
-        for (a, b) in self.words.iter_mut().zip(&other.words) {
-            *a |= *b;
-        }
+    /// Sets `self = self & other`. Returns whether `self` was modified.
+    pub fn intersect(&mut self, other: &Self) -> bool {
+        assert_eq!(self.domain_size, other.domain_size);
+        update_words(&mut self.words, &other.words, |a, b| a & b)
     }
 
-    pub fn and_not_assign(&mut self, other: &Self) {
-        for (a, b) in self.words.iter_mut().zip(&other.words) {
-            *a &= !*b;
-        }
+    /// Sets `self = self & !other`. Returns whether `self` was modified.
+    pub fn subtract(&mut self, other: &Self) -> bool {
+        assert_eq!(self.domain_size, other.domain_size);
+        update_words(&mut self.words, &other.words, |a, b| a & !b)
     }
 
-    pub fn not_assign(&mut self) {
-        for word in &mut self.words {
-            *word = !*word;
-        }
-        self.mask_tail();
-    }
-
-    pub fn clear_all(&mut self) {
-        self.words.fill(0);
-    }
-
-    pub fn fill(&mut self) {
-        self.words.fill(u64::MAX);
-        self.mask_tail();
-    }
-
-    pub fn count_ones(&self) -> u32 {
-        self.words.iter().map(|w| w.count_ones()).sum()
-    }
-
-    pub fn iter_set(&self) -> impl Iterator<Item = usize> + '_ {
-        SetBits {
-            words: &self.words,
-            taken: 0,
-            bits: 0,
-        }
-    }
-
-    fn mask_tail(&mut self) {
-        let rem = self.len % 64;
-        if rem != 0
-            && let Some(last) = self.words.last_mut()
-        {
-            *last &= (1u64 << rem) - 1;
+    /// Iterates over the indices of set bits in ascending order.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        BitIter {
+            word: 0,
+            offset: usize::MAX - 63,
+            iter: self.words.iter(),
         }
     }
 }
 
-/// Set bits in ascending order, one word at a time.
-///
-/// The word loop is hand-written because `flat_map` over a per-word
-/// `from_fn` closure was 1.7× slower than this on a 8 % dense mask.
-struct SetBits<'a> {
-    words: &'a [u64],
-    /// Words already taken from `words`; `bits` belongs to `taken - 1`.
-    taken: usize,
-    /// Bits of the current word not yet yielded (`0` = take the next word).
-    bits: u64,
+/// Applies `f` word-wise and reports whether `lhs` changed.
+fn update_words(lhs: &mut [u64], rhs: &[u64], f: impl Fn(u64, u64) -> u64) -> bool {
+    let mut changed = false;
+    for (a, b) in lhs.iter_mut().zip(rhs) {
+        let new = f(*a, *b);
+        changed |= new != *a;
+        *a = new;
+    }
+    changed
 }
 
-impl Iterator for SetBits<'_> {
+struct BitIter<'a> {
+    word: u64,
+    offset: usize,
+    iter: std::slice::Iter<'a, u64>,
+}
+
+impl Iterator for BitIter<'_> {
     type Item = usize;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if self.bits != 0 {
-                let offset = self.bits.trailing_zeros();
-                self.bits &= self.bits - 1;
-                return Some(((self.taken - 1) * 64) + offset as usize);
+            if self.word != 0 {
+                let bit = self.word.trailing_zeros() as usize;
+                self.word ^= 1 << bit;
+                return Some(bit + self.offset);
             }
-            let (&word, rest) = self.words.split_first()?;
-            self.words = rest;
-            self.taken += 1;
-            self.bits = word;
+            // The initial `offset` is degenerate so that this wraps to 0.
+            self.word = *self.iter.next()?;
+            self.offset = self.offset.wrapping_add(64);
         }
     }
 }
@@ -130,40 +143,52 @@ mod tests {
 
     #[test]
     fn set_get_iter() {
-        let mut b = BitSet::new(130);
-        b.set(0);
-        b.set(63);
-        b.set(64);
-        b.set(129);
-        assert_eq!(b.iter_set().collect::<Vec<_>>(), vec![0, 63, 64, 129]);
-        assert_eq!(b.count_ones(), 4);
-        assert!(b.get(64));
-        assert!(!b.get(65));
+        let mut b = BitSet::new_empty(130);
+
+        assert!(b.insert(0));
+        assert!(!b.insert(0));
+        b.insert(63);
+        b.insert(64);
+        b.insert(129);
+
+        assert_eq!(b.iter().collect::<Vec<_>>(), vec![0, 63, 64, 129]);
+        assert_eq!(b.count(), 4);
+        assert!(b.contains(64));
+        assert!(!b.contains(65));
     }
 
     #[test]
     fn iter_set_skips_empty_words() {
-        let mut b = BitSet::new(200);
-        assert_eq!(b.iter_set().next(), None);
-        b.set(0);
-        b.set(191);
-        assert_eq!(b.iter_set().collect::<Vec<_>>(), vec![0, 191]);
+        let mut b = BitSet::new_empty(200);
+
+        assert_eq!(b.iter().next(), None);
+
+        b.insert(0);
+        b.insert(191);
+
+        assert_eq!(b.iter().collect::<Vec<_>>(), vec![0, 191]);
     }
 
     #[test]
     fn boolean_ops() {
-        let mut a = BitSet::new(70);
-        let mut b = BitSet::new(70);
-        a.set(1);
-        a.set(65);
-        b.set(65);
-        a.and_assign(&b);
-        assert_eq!(a.iter_set().collect::<Vec<_>>(), vec![65]);
-        a.or_assign(&b);
-        assert_eq!(a.count_ones(), 1);
-        a.not_assign();
-        assert_eq!(a.count_ones(), 69);
-        assert!(!a.get(65));
-        assert!(a.get(0) && a.get(69));
+        let mut a = BitSet::new_empty(70);
+        let mut b = BitSet::new_empty(70);
+
+        a.insert(1);
+        a.insert(65);
+        b.insert(65);
+        assert!(a.intersect(&b));
+        assert_eq!(a.iter().collect::<Vec<_>>(), vec![65]);
+        assert!(!a.intersect(&b));
+
+        assert!(!a.union(&b));
+        assert_eq!(a.count(), 1);
+
+        a.insert(1);
+        assert!(a.subtract(&b));
+        assert_eq!(a.iter().collect::<Vec<_>>(), vec![1]);
+
+        a.clear();
+        assert!(a.is_empty());
     }
 }

@@ -81,7 +81,7 @@ impl QueryCache {
             let kept = |id: u32| {
                 self.detached
                     .as_ref()
-                    .is_none_or(|detached| !detached.get(id as usize))
+                    .is_none_or(|detached| !detached.contains(id as usize))
             };
             let mut child_start = vec![0u32; n + 1];
             for id in 1..n as u32 {

@@ -5,7 +5,7 @@
 //! descendant step to the elements with one tag code.  A name mask is a scan of
 //! a dense column, which is what the SIMD kernels here do.
 
-use simdhtml::document::{NONE, Document};
+use simdhtml::document::{Document, NONE};
 
 use crate::bitset::BitSet;
 
@@ -30,7 +30,7 @@ fn key_mask_scalar(
         }
         let node = resolve(i);
         if node != NONE {
-            mask.set(node as usize);
+            mask.insert(node as usize);
         }
     }
 }
@@ -67,7 +67,7 @@ fn tag_code_mask_scalar(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
         if c == code {
             let node = doc.tags.element[i];
             if node != NONE {
-                mask.set(node as usize);
+                mask.insert(node as usize);
             }
         }
     }
@@ -90,7 +90,7 @@ unsafe fn tag_code_mask_avx512(doc: &Document<'_>, code: u8, mask: &mut BitSet) 
                 let j = bits.trailing_zeros() as usize;
                 let node = doc.tags.element[i + j];
                 if node != NONE {
-                    mask.set(node as usize);
+                    mask.insert(node as usize);
                 }
                 bits &= bits - 1;
             }
@@ -100,7 +100,7 @@ unsafe fn tag_code_mask_avx512(doc: &Document<'_>, code: u8, mask: &mut BitSet) 
             if *item == code {
                 let node = doc.tags.element[k];
                 if node != NONE {
-                    mask.set(node as usize);
+                    mask.insert(node as usize);
                 }
             }
         }
@@ -159,7 +159,7 @@ unsafe fn tag_code_mask_avx2(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
                 let j = bits.trailing_zeros() as usize;
                 let node = doc.tags.element[i + j];
                 if node != NONE {
-                    mask.set(node as usize);
+                    mask.insert(node as usize);
                 }
                 bits &= bits - 1;
             }
@@ -169,7 +169,7 @@ unsafe fn tag_code_mask_avx2(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
             if *item == code {
                 let node = doc.tags.element[k];
                 if node != NONE {
-                    mask.set(node as usize);
+                    mask.insert(node as usize);
                 }
             }
         }
@@ -302,7 +302,7 @@ unsafe fn key_mask_avx2(
                     let j = bits.trailing_zeros() as usize;
                     let node = resolve(i + j);
                     if node != NONE {
-                        mask.set(node as usize);
+                        mask.insert(node as usize);
                     }
                     bits &= bits - 1;
                 }
@@ -379,7 +379,7 @@ unsafe fn key_mask_avx2(
                     let j = bits.trailing_zeros() as usize;
                     let node = resolve(i + j);
                     if node != NONE {
-                        mask.set(node as usize);
+                        mask.insert(node as usize);
                     }
                     bits &= bits - 1;
                 }
@@ -421,7 +421,7 @@ mod tests {
     }
 
     fn attr_key_mask(doc: &Document<'_>, name: &str) -> Vec<u32> {
-        let mut mask = BitSet::new(doc.nodes.len());
+        let mut mask = BitSet::new_empty(doc.nodes.len());
         key_mask(
             doc,
             &doc.attrs.name_start,
@@ -434,7 +434,7 @@ mod tests {
             },
             &mut mask,
         );
-        mask.iter_set().map(|i| i as u32).collect()
+        mask.iter().map(|i| i as u32).collect()
     }
 
     #[test]
