@@ -62,15 +62,15 @@ cargo add simdsel
 ```
 
 ```rust
-use simdsel::Selector;
+use simdsel::{Document, Select};
 
 fn main() -> Result<(), simdsel::Error> {
-    let sel = Selector::from_text(
+    let doc = Document::from_text(
         r#"<div class="item" data-id="1"><h2>First &amp; best</h2></div>"#,
     )?;
 
-    assert_eq!(sel.css("h2::text")?.get(), Some("First & best".into()));
-    assert_eq!(sel.xpath("//div/@data-id")?.get(), Some("1".into()));
+    assert_eq!(doc.css("h2::text")?.get(), Some("First & best".into()));
+    assert_eq!(doc.xpath("//div/@data-id")?.get(), Some("1".into()));
     Ok(())
 }
 ```

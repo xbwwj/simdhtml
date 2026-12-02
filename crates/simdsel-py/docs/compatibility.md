@@ -44,6 +44,6 @@ A few parts of the API behave differently from Parsel:
 
 - `Selector(text=..., type="text")` treats the input as a text value. Subsequent `css()` and `xpath()` calls return empty results. Parsel instead parses the string as HTML.
 - Accessing `.attrib` on a scalar result raises `AttributeError`. The error message differs: simdsel reports `'str' object`, while Parsel reports `'float'` or `'bool'`.
-- Documents are immutable. `drop()` and assigning to `root` are not supported.
+- Documents support parsel's `drop()` / `SelectorList.drop()`. Assigning to `root` is not supported.
 - simdsel also provides a few extensions: `.text`, `parse_many()` and the `mode=` argument.
 - An empty input produces an empty result. Parsel instead creates an empty `<html></html>` element.

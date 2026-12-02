@@ -97,9 +97,9 @@ Notes:
 - Only `HtmlResponse` is converted. `XmlResponse` keeps the parsel selector.
 - Keep the `cached_property`: Scrapy reads `response.selector` again on every
   `response.css()` / `response.xpath()` call.
-- Third-party code that relies on parsel-only behaviour (`.root`, `drop()`,
-  resolved namespaces) will not find it on the simdsel selector. Test the
-  extensions your project uses.
+- Third-party code that relies on parsel-only behaviour (`.root`, resolved
+  namespaces) will not find it on the simdsel selector. `drop()` is supported;
+  test the extensions your project uses.
 - The adapter is deliberately small. Check it against your Scrapy version and
   any custom `Response` subclass in your project.
 

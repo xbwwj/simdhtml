@@ -41,8 +41,8 @@ for item in sel.css(".item"):
 A chained query searches inside the current items; the items themselves are not
 matched. Use `:scope` when you need to include them.
 
-A document-level `Selector` represents the root element: `sel.get()` returns its
-source slice, and `sel.attrib` its attributes.
+A document-level `Selector` represents the document: `sel.get()` returns its
+source, and `sel.attrib` the root element's attributes.
 
 ## Extracting values
 
@@ -126,5 +126,6 @@ See [Using simdsel with Scrapy](scrapy.md) for direct use in a spider and for a
 - Trees follow the HTML specification (`mode="spec"`) or a flat fast parse
   (`mode="none"`), not lxml.
 - Fragments and serialization can differ; see [compatibility.md](compatibility.md).
-- Documents are immutable: `drop()` and `root=` raise `NotImplementedError`.
+- Documents support `drop()` and `SelectorList.drop()` (deletion-only mutation).
+  Assigning to `root=` raises `NotImplementedError`.
 - Extensions: `.text`, `parse_many()` and `mode=`.
