@@ -2,7 +2,7 @@ import re as _re
 
 import parsel
 import pytest
-from simdsel.parsel import Selector
+from simdsel.parsel import Selector, SelectorList
 
 HTML = (
     "<html lang=en><body><div id=a class='x y'><p>one</p><p>two\n</p>"
@@ -97,6 +97,15 @@ def test_spec_source_slices():
     ]
     for html, query, expected in cases:
         assert Selector(text=html, mode="spec").css(query).get() == expected, query
+
+
+def test_selectorlist_is_a_list():
+    items = Selector(text="<b>a</b><b>b</b>").css("b")
+    assert isinstance(items, list)
+    assert type(items) is SelectorList
+    assert type(items[0:1]) is SelectorList
+    assert type(items + items) is list
+    assert [item.text for item in reversed(items)] == ["b", "a"]
 
 
 def test_attrib_names_are_lowercase():

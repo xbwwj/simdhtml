@@ -176,7 +176,7 @@ class Tag:
         # bs4's `soup.div.p` shortcut: the first descendant tag named `name`.
         if name.startswith("_"):
             raise AttributeError(name)
-        node = self._node.select_one(name)
+        node = self._node.css_one(name)
         if node is None:
             raise AttributeError(
                 f"{type(self).__name__!r} object has no attribute {name!r}"
@@ -218,10 +218,10 @@ class Tag:
         return separator.join(pieces)
 
     def select(self, query: str) -> list[Tag]:
-        return [_wrap(node) for node in self._node.select(query)]
+        return [_wrap(node) for node in self._node.css(query)]
 
     def select_one(self, query: str) -> Tag | None:
-        node = self._node.select_one(query)
+        node = self._node.css_one(query)
         return None if node is None else _wrap(node)
 
     def find_all(
@@ -248,7 +248,7 @@ class Tag:
             )
         if not recursive:
             return self._filter_children(name, attrs, class_, id, limit)
-        nodes = self._node.select(query)
+        nodes = self._node.css(query)
         if limit is not None:
             nodes = nodes[:limit]
         return [_wrap(node) for node in nodes]
@@ -339,10 +339,12 @@ class Tag:
         return True
 
     def decompose(self) -> None:
-        self._node.decompose()
+        if self._node.drop() is not None:
+            raise ValueError("cannot decompose a node without a parent")
 
     def extract(self):
-        self._node.extract()
+        if self._node.drop() is not None:
+            raise ValueError("cannot extract a root node")
         return self
 
     def get(self, key: str, default=None):
@@ -382,7 +384,7 @@ class BeautifulSoup(Tag):
     def __init__(self, markup="", features="lxml", mode="spec", **kwargs):
         if isinstance(markup, bytes):
             markup = markup.decode("utf-8", "replace")
-        node = Node.parse(str(markup), mode)
+        node = Node.parse_text(str(markup), mode=mode)
         super().__init__(node)
         self.builder = features
 
