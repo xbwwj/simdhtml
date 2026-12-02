@@ -15,9 +15,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     </div>
 </body></html>"#;
 
-    // The selector owns the document: no separate parse step, no lifetime to
-    // thread through the queries.
     let root = Selector::from_text(html)?;
+
     let titles = root.css(".item .title::text")?;
     let links = root.css(".item a.link::attr(href)")?;
 
