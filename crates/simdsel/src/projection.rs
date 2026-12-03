@@ -1,22 +1,4 @@
 //! Result projections for CSS selectors.
-//!
-//! A projection turns a selector's match mask into a value without going through
-//! a generic result set. [`Count`] answers a query without materializing
-//! records, [`Html`] returns the same strings as
-//! [`getall`](crate::Selection::getall), and [`Texts`] returns text contents.
-//!
-//! ```
-//! use simdsel::{Count, Document, Texts};
-//!
-//! let doc = Document::from_text("<p>a</p><p>b</p>")?;
-//!
-//! assert_eq!(doc.css_as::<Count>("p")?, 2);
-//! assert_eq!(doc.css_as::<Texts>("p::text")?, vec!["a", "b"]);
-//! # Ok::<(), simdsel::Error>(())
-//! ```
-//!
-//! Borrowed outputs point into the document input, so they live as long as the
-//! document they were requested from.
 
 use std::borrow::Cow;
 
