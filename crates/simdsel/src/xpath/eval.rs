@@ -1,8 +1,8 @@
 use super::XPathError;
 use super::ast::{Axis, BinOp, Expr, Func, NodeTest, Path, Step};
 use super::value::{NodeRef, RefKind, Value};
-use crate::dom::{attr_name, attr_range};
 use crate::bitset::BitSet;
+use crate::dom::{attribute_name, attribute_range};
 use crate::simd::tag_code_mask;
 
 /// Last id of the text run starting at `id`, or `None` for a single node.
@@ -281,7 +281,7 @@ impl Evaluator<'_, '_> {
                 if node.kind() != RefKind::Element {
                     Vec::new()
                 } else {
-                    attr_range(self.doc, node.node_id())
+                    attribute_range(self.doc, node.node_id())
                         .map(|attr| NodeRef::attribute(node.node_id(), attr))
                         .collect()
                 }
@@ -388,7 +388,7 @@ impl Evaluator<'_, '_> {
                         if attribute_axis {
                             // HTML keeps the first of duplicate attributes.
                             node.kind() == RefKind::Attribute && {
-                                let name = std::str::from_utf8(attr_name(
+                                let name = std::str::from_utf8(attribute_name(
                                     self.doc,
                                     node.attr_index().unwrap(),
                                 ))
@@ -414,7 +414,10 @@ impl Evaluator<'_, '_> {
                         if attribute_axis {
                             let hit = !matched_attribute
                                 && node.kind() == RefKind::Attribute
-                                && name_eq(attr_name(self.doc, node.attr_index().unwrap()), name);
+                                && name_eq(
+                                    attribute_name(self.doc, node.attr_index().unwrap()),
+                                    name,
+                                );
                             matched_attribute |= hit;
                             hit
                         } else {
@@ -710,10 +713,10 @@ impl Evaluator<'_, '_> {
                         if !self.doc.node(id).is_element() {
                             continue;
                         }
-                        let Some(attr) = crate::dom::find_attr(self.doc, id, "id") else {
+                        let Some(attr) = crate::dom::find_attribute(self.doc, id, "id") else {
                             continue;
                         };
-                        let value = crate::dom::attr_value(self.doc, attr);
+                        let value = crate::dom::attribute_value(self.doc, attr);
                         if tokens.iter().any(|token| token == value.trim()) {
                             out.push(NodeRef::element(id));
                         }
@@ -754,9 +757,9 @@ impl Evaluator<'_, '_> {
         while let Some(id) = current {
             let record = self.doc.node(id);
             if record.is_element()
-                && let Some(attr) = crate::dom::find_attr(self.doc, id, "xml:lang")
+                && let Some(attr) = crate::dom::find_attribute(self.doc, id, "xml:lang")
             {
-                let value = crate::dom::attr_value(self.doc, attr).to_ascii_lowercase();
+                let value = crate::dom::attribute_value(self.doc, attr).to_ascii_lowercase();
                 return value == wanted
                     || (value.len() > wanted.len()
                         && value.starts_with(wanted)

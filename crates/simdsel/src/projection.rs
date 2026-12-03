@@ -99,7 +99,7 @@ impl Projection for Texts {
                 MatchKind::Text => doc.text(record.node),
                 MatchKind::Attr => {
                     let attr = record.attr.expect("attr record");
-                    crate::dom::attr_value(doc, attr)
+                    crate::dom::attribute_value(doc, attr)
                 }
             })
             .collect())

@@ -1,45 +1,55 @@
 //! DOM access helpers for selector evaluation.
 //!
-//! Provides attribute lookup, text extraction, and access to original HTML.
+//! Provides access to element attributes, text content, and source HTML,
+//! including HTML-specific decoding and normalization where required.
 
 use std::borrow::Cow;
 use std::ops::Range;
 
 use simdhtml::character_reference::decode_character_references;
 use simdhtml::document::text::replace_nulls;
-use simdhtml::document::{Document, NONE};
+use simdhtml::document::{Document as RawDocument, NONE};
 
-/// Raw attribute-name bytes (not lowercased, not interned).
-pub(crate) fn attr_name<'a>(doc: &'a Document<'_>, attr: u32) -> &'a [u8] {
+/// Returns the raw attribute name as it appears in the source HTML.
+///
+/// The returned bytes are neither case-normalized nor interned.
+pub(crate) fn attribute_name<'a>(doc: &'a RawDocument<'_>, attr: u32) -> &'a [u8] {
     let start = doc.attrs.name_start[attr as usize] as usize;
     let end = start + doc.attrs.name_len[attr as usize] as usize;
     &doc.input[start..end]
 }
 
-/// Raw attribute value bytes (references not decoded): predicates that only
-/// compare or split on whitespace need no decoding.  Callers comparing against
-/// decoded text check for `&` first and fall back to [`attr_value`].
+/// Returns the attribute value as stored in the source HTML.
+///
+/// Character references are not decoded and null bytes are not replaced.
+/// Use [`attribute_value`] when HTML-decoded text is required.
 #[inline]
-pub(crate) fn attr_value_raw<'a>(doc: &'a Document<'_>, attr: u32) -> &'a [u8] {
+pub(crate) fn attribute_value_raw<'a>(doc: &'a RawDocument<'_>, attr: u32) -> &'a [u8] {
     let start = doc.attrs.value_start[attr as usize] as usize;
     let end = start + doc.attrs.value_len[attr as usize] as usize;
     &doc.input[start..end]
 }
 
-/// Attribute value bytes with character references decoded.
-pub(crate) fn attr_value<'a>(doc: &'a Document<'_>, attr: u32) -> Cow<'a, str> {
+/// Returns the attribute value with HTML character references decoded
+/// and null characters replaced with the Unicode replacement character.
+///
+/// Returns a borrowed string when no transformation is needed.
+pub(crate) fn attribute_value<'a>(doc: &'a RawDocument<'_>, attr: u32) -> Cow<'a, str> {
     let start = doc.attrs.value_start[attr as usize] as usize;
     let end = start + doc.attrs.value_len[attr as usize] as usize;
-    decode_span(doc, start..end)
+    decode_attribute_span(doc, start..end)
 }
 
-fn decode_span<'a>(doc: &'a Document<'_>, span: Range<usize>) -> Cow<'a, str> {
+/// Decodes and normalizes an attribute value within the given source span.
+fn decode_attribute_span<'a>(doc: &'a RawDocument<'_>, span: Range<usize>) -> Cow<'a, str> {
     let raw = std::str::from_utf8(&doc.input[span]).expect("Document input is valid UTF-8");
     replace_nulls(decode_character_references(raw, true))
 }
 
-/// Attribute index range owned by an element; empty for non-elements.
-pub(crate) fn attr_range(doc: &Document<'_>, node: u32) -> Range<u32> {
+/// Returns the range of attribute indices belonging to a node.
+///
+/// Returns an empty range for nodes without an associated tag token.
+pub(crate) fn attribute_range(doc: &RawDocument<'_>, node: u32) -> Range<u32> {
     let tag = doc.node(node).tag_token();
     if tag == NONE {
         return 0..0;
@@ -47,12 +57,13 @@ pub(crate) fn attr_range(doc: &Document<'_>, node: u32) -> Range<u32> {
     doc.tags.token(tag).attr_range.clone()
 }
 
-/// ASCII-case-insensitive equality against a known lowercase identifier, one
-/// 8-byte word at a time (the generic slice version is a byte loop and dominates
-/// `find_attr`).  Folding with `0x20` also collapses `[@[\]^_`-`{`, which a
-/// selector name never contains.
+/// Compares two ASCII strings case-insensitively.
+///
+/// Uses a word-sized comparison for short names and the standard slice
+/// comparison for longer names. The bitwise case folding is valid because
+/// attribute names are compared against lowercase ASCII selector names.
 #[inline]
-fn name_eq(candidate: &[u8], name: &[u8]) -> bool {
+fn ascii_name_eq(candidate: &[u8], name: &[u8]) -> bool {
     if candidate.len() != name.len() {
         return false;
     }
@@ -68,18 +79,23 @@ fn name_eq(candidate: &[u8], name: &[u8]) -> bool {
     }
 }
 
-/// First attribute with `name` (HTML keeps the first duplicate).
+/// Finds the first attribute with the given name.
+///
+/// Attribute names are compared using ASCII case-insensitive matching.
+/// If duplicate attributes exist, returns the first one.
 #[inline]
-pub(crate) fn find_attr(doc: &Document<'_>, node: u32, name: &str) -> Option<u32> {
-    find_attr_bytes(doc, node, name.as_bytes())
+pub(crate) fn find_attribute(doc: &RawDocument<'_>, node: u32, name: &str) -> Option<u32> {
+    find_attribute_bytes(doc, node, name.as_bytes())
 }
 
+/// Finds the first attribute whose name matches the given bytes,
+/// using ASCII case-insensitive comparison.
 #[inline]
-pub(crate) fn find_attr_bytes(doc: &Document<'_>, node: u32, name: &[u8]) -> Option<u32> {
-    let range = attr_range(doc, node);
+pub(crate) fn find_attribute_bytes(doc: &RawDocument<'_>, node: u32, name: &[u8]) -> Option<u32> {
+    let range = attribute_range(doc, node);
     let mut attr = range.start;
     while attr < range.end {
-        if name_eq(attr_name(doc, attr), name) {
+        if ascii_name_eq(attribute_name(doc, attr), name) {
             return Some(attr);
         }
         attr += 1;
@@ -87,8 +103,11 @@ pub(crate) fn find_attr_bytes(doc: &Document<'_>, node: u32, name: &[u8]) -> Opt
     None
 }
 
-/// Concatenated character data of a subtree, in tree order.
-pub(crate) fn text_content(doc: &Document<'_>, node: u32) -> String {
+/// Returns the concatenated text content of a node and its descendants.
+///
+/// Text nodes return their own text. Other nodes return the text of all
+/// descendant text nodes in document order.
+pub(crate) fn text_content(doc: &RawDocument<'_>, node: u32) -> String {
     let n = doc.node(node);
     if n.is_text() {
         return doc.text(node).into_owned();
@@ -102,8 +121,11 @@ pub(crate) fn text_content(doc: &Document<'_>, node: u32) -> String {
     out
 }
 
-/// Original bytes of a node's outer HTML.
-pub(crate) fn outer_html<'a>(doc: &'a Document<'_>, node: u32) -> &'a [u8] {
+/// Returns the original source bytes spanning a node's outer HTML.
+///
+/// The returned slice references the original document input without
+/// serialization or reformatting.
+pub(crate) fn outer_html<'a>(doc: &'a RawDocument<'_>, node: u32) -> &'a [u8] {
     let n = doc.node(node);
     let span = n.span();
     &doc.input[span.start as usize..n.outer_end() as usize]

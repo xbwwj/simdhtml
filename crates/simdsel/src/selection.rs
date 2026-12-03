@@ -5,11 +5,11 @@ use std::borrow::Cow;
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document as RawDocument, NONE, ROOT};
 
-use crate::dom;
 use crate::css::ast::SelectorList;
 use crate::css::cache::QueryCache;
 use crate::css::select::{select_as_within_cache, select_within_cache};
 use crate::document::Document;
+use crate::dom;
 use crate::error::{DropError, Result};
 use crate::projection::{Count, Projection};
 use crate::record::{MatchKind, MatchRecord};
@@ -393,8 +393,8 @@ impl<'a> Node<'a> {
         if self.node.kind() != RefKind::Element {
             return None;
         }
-        let attr = dom::find_attr(self.doc.raw(), self.node.node_id(), name)?;
-        Some(dom::attr_value(self.doc.raw(), attr))
+        let attr = dom::find_attribute(self.doc.raw(), self.node.node_id(), name)?;
+        Some(dom::attribute_value(self.doc.raw(), attr))
     }
 
     /// The node's own text: text nodes and attributes return their value;
@@ -574,8 +574,8 @@ fn node_html(doc: &Document<'_>, node: NodeRef) -> String {
 fn node_attrib(raw: &RawDocument<'_>, id: u32) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    for attr in dom::attr_range(raw, id) {
-        let name = dom::attr_name(raw, attr);
+    for attr in dom::attribute_range(raw, id) {
+        let name = dom::attribute_name(raw, attr);
         if seen
             .iter()
             .any(|s| s.eq_ignore_ascii_case(std::str::from_utf8(name).unwrap_or("")))
@@ -584,7 +584,7 @@ fn node_attrib(raw: &RawDocument<'_>, id: u32) -> Vec<(String, String)> {
         }
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
         seen.push(name.clone());
-        out.push((name, dom::attr_value(raw, attr).into_owned()));
+        out.push((name, dom::attribute_value(raw, attr).into_owned()));
     }
     out
 }

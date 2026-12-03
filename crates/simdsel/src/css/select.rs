@@ -50,7 +50,7 @@ pub fn extract<'a>(doc: &'a Document<'_>, record: &MatchRecord) -> Cow<'a, str> 
         MatchKind::Text => doc.text(record.node),
         MatchKind::Attr => {
             let attr = record.attr.expect("attr record has an attribute index");
-            crate::dom::attr_value(doc, attr)
+            crate::dom::attribute_value(doc, attr)
         }
     }
 }

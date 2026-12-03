@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use simdhtml::document::{Document, NONE};
 
-use crate::dom::{attr_name, attr_value};
+use crate::dom::{attribute_name, attribute_value};
 
 /// What a [`NodeRef`] points at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -82,7 +82,7 @@ impl NodeRef {
     /// adjacent, so this only merges true siblings).
     pub fn string_value<'a>(self, doc: &'a Document<'_>) -> Cow<'a, str> {
         match self.kind {
-            RefKind::Attribute => attr_value(doc, self.attr),
+            RefKind::Attribute => attribute_value(doc, self.attr),
             RefKind::Text => match crate::xpath::eval::text_run(doc, self.id) {
                 None => doc.text(self.id),
                 Some(last) => {
@@ -115,7 +115,7 @@ impl NodeRef {
                 let tag = doc.node(self.id).tag_token();
                 if tag == NONE { "" } else { doc.tag_name(tag) }
             }
-            RefKind::Attribute => std::str::from_utf8(attr_name(doc, self.attr))
+            RefKind::Attribute => std::str::from_utf8(attribute_name(doc, self.attr))
                 .expect("Document input is valid UTF-8"),
             _ => "",
         }
