@@ -1,9 +1,10 @@
 use super::XPathError;
 use super::ast::{Axis, BinOp, Expr, Func, NodeTest, Path, Step};
+use rustc_hash::FxHashMap;
+
+use super::set::{Axes, Set};
 use super::value::{NodeRef, RefKind, Value};
-use crate::bitset::BitSet;
 use crate::dom::{attribute_name, attribute_range};
-use crate::simd::tag_code_mask;
 
 /// Last id of the text run starting at `id`, or `None` for a single node.
 /// Adjacent text siblings are one node in the XPath data model and are
@@ -23,13 +24,13 @@ pub(super) fn text_run(doc: &Document<'_>, id: u32) -> Option<u32> {
 
 /// Whether this text node is outside the root element: XPath's root node has no
 /// text children, though the tape keeps that text.
-fn outside_root(doc: &Document<'_>, id: u32) -> bool {
+pub(super) fn outside_root(doc: &Document<'_>, id: u32) -> bool {
     doc.node(id).parent() == ROOT
 }
 
 /// Is this text node the continuation of a run whose first node is its
 /// preceding sibling?
-fn text_continuation(doc: &Document<'_>, id: u32) -> bool {
+pub(super) fn text_continuation(doc: &Document<'_>, id: u32) -> bool {
     if id == ROOT {
         return false;
     }
@@ -53,6 +54,34 @@ pub(super) fn evaluate(doc: &Document<'_>, expr: &Expr) -> Result<Value, XPathEr
     evaluate_at(doc, expr, NodeRef::document())
 }
 
+/// Evaluates `expr` to a node-set without materialising it, for callers that
+/// only need its size or its first node.
+pub(super) fn evaluate_nodes(doc: &Document<'_>, expr: &Expr) -> Result<Set, XPathError> {
+    let mut evaluator = Evaluator {
+        doc,
+        axes: Axes::new(doc),
+    };
+    if let Expr::Path(path) = expr {
+        let ctx = Ctx {
+            node: NodeRef::document(),
+            position: 1,
+            size: 1,
+        };
+        return evaluator.path(path, &ctx);
+    }
+    match evaluator.eval(
+        expr,
+        &Ctx {
+            node: NodeRef::document(),
+            position: 1,
+            size: 1,
+        },
+    )? {
+        Value::Nodes(nodes) => Ok(Set::from_nodes(doc.nodes.len(), nodes)),
+        _ => Err(XPathError::Eval("expected a node-set".to_owned())),
+    }
+}
+
 /// Evaluates `expr` with `node` as the context node (relative paths, `.`,
 /// `string()`, `position()` all resolve against it).
 pub(super) fn evaluate_at(
@@ -62,9 +91,7 @@ pub(super) fn evaluate_at(
 ) -> Result<Value, XPathError> {
     let mut evaluator = Evaluator {
         doc,
-        visits: 0,
-        // 256 visits per node bounds `//a//b`-style products.
-        budget: (doc.nodes.len() as u64 + 1) * 256,
+        axes: Axes::new(doc),
     };
     let ctx = Ctx {
         node,
@@ -76,14 +103,13 @@ pub(super) fn evaluate_at(
 
 struct Evaluator<'d, 'a> {
     doc: &'d Document<'a>,
-    visits: u64,
-    budget: u64,
+    axes: Axes<'d, 'a>,
 }
 
 impl Evaluator<'_, '_> {
     fn eval(&mut self, expr: &Expr, ctx: &Ctx) -> Result<Value, XPathError> {
         match expr {
-            Expr::Path(path) => Ok(Value::Nodes(self.path(path, ctx)?)),
+            Expr::Path(path) => Ok(Value::Nodes(self.path(path, ctx)?.to_vec(self.doc))),
             Expr::Filter {
                 primary,
                 predicates,
@@ -119,19 +145,19 @@ impl Evaluator<'_, '_> {
         }
     }
 
-    fn path(&mut self, path: &Path, ctx: &Ctx) -> Result<Vec<NodeRef>, XPathError> {
+    fn path(&mut self, path: &Path, ctx: &Ctx) -> Result<Set, XPathError> {
+        let n = self.doc.nodes.len();
         let mut set = match &path.base {
-            Some(base) => self.nodes(base, ctx)?,
-            None if path.absolute => vec![NodeRef::document()],
-            None => vec![ctx.node],
+            Some(base) => Set::from_nodes(n, self.nodes(base, ctx)?),
+            None if path.absolute => Set::single(n, NodeRef::document()),
+            None => Set::single(n, ctx.node),
         };
         let mut index = 0;
         while index < path.steps.len() {
             let mut step = &path.steps[index];
             let mut axis = step.axis;
             // `//x` is `descendant-or-self::node()/child::x`, which is exactly
-            // `descendant::x` when the child step has no predicates; fusing
-            // avoids materialising every node twice.
+            // `descendant::x` when the child step has no predicates.
             if step.axis == Axis::DescendantOrSelf
                 && matches!(step.test, NodeTest::Node)
                 && step.predicates.is_empty()
@@ -143,71 +169,128 @@ impl Evaluator<'_, '_> {
                 step = &path.steps[index];
                 axis = Axis::Descendant;
             }
-            if axis == Axis::Descendant
-                && step.predicates.is_empty()
-                && let NodeTest::Name(name) = &step.test
-                && let Some(named) = self.descendant_named(&set, name)?
-            {
-                set = sorted(named);
-                index += 1;
-                continue;
-            }
-            let mut next = Vec::new();
-            for node in &set {
-                let candidates = self.axis(axis, *node)?;
-                let mut candidates = self.test(step, candidates);
-                if !step.predicates.is_empty() {
-                    candidates = self.filter(candidates, &step.predicates)?;
-                }
-                next.extend(candidates);
-            }
-            set = sorted(next);
+            set = self.step(step, axis, &set)?;
             index += 1;
         }
         Ok(set)
     }
 
-    /// Descendant elements named `name`, seeded from the tag-code column.  `None`
-    /// when the name has no dedicated code (the generic axis+test path).
-    fn descendant_named(
-        &mut self,
-        contexts: &[NodeRef],
-        name: &str,
-    ) -> Result<Option<Vec<NodeRef>>, XPathError> {
-        let code = simdhtml::tag_code::code_of(name.as_bytes());
-        if code == 0 {
-            return Ok(None);
+    /// One location step.
+    ///
+    /// Steps without predicates are pure mask work: every axis is a single pass
+    /// over the tape, so overlapping context nodes do not repeat each other's
+    /// traversals. Predicates need the axis list of each context node, because
+    /// `position()` and `last()` are relative to that list, so those steps fall
+    /// back to per-context evaluation.
+    fn step(&mut self, step: &Step, axis: Axis, set: &Set) -> Result<Set, XPathError> {
+        if step.predicates.is_empty() {
+            return Ok(self.axes.step(step, axis, set));
         }
-        // One mask scan over the tag-code column instead of a per-token walk;
-        // `iter_set` is already in document order and without duplicates.
-        let mut mask = BitSet::new_empty(self.doc.nodes.len());
-        tag_code_mask(self.doc, code, &mut mask);
-        // Cloned elements share their start tag's token, so they are not in
-        // `tags.element`; the adoption agency can create them.
-        for &(tag, node) in self.doc.extra_tag_elements() {
-            if self.doc.tags.code[tag as usize] == code {
-                mask.insert(node as usize);
+        // A predicate that neither reads `position()`/`last()` nor can produce
+        // a number means the same thing for a candidate whatever the axis list
+        // around it was, so the whole step stays a mask filter.
+        if !step.predicates.iter().any(position_dependent) {
+            let mut candidates = self.axes.step(step, axis, set);
+            for predicate in &step.predicates {
+                // Attribute predicates compile to a narrowing mask plus a
+                // direct attribute check, which skips building a `Value` per
+                // candidate.
+                if let Some(compiled) = self.axes.attribute_predicate(predicate) {
+                    if let Some(mask) = compiled.presence_mask(&self.axes) {
+                        candidates.restrict(&mask);
+                    }
+                    if !compiled.is_mask_complete() {
+                        candidates.retain(self.doc, |node| {
+                            compiled.matches(&self.axes, node.node_id())
+                        });
+                    }
+                    continue;
+                }
+                let mut error = None;
+                candidates.retain(self.doc, |node| {
+                    let ctx = Ctx {
+                        node,
+                        position: 1,
+                        size: 1,
+                    };
+                    match self.eval(predicate, &ctx) {
+                        Ok(value) => value.to_boolean(),
+                        Err(e) => {
+                            error = Some(e);
+                            false
+                        }
+                    }
+                });
+                if let Some(error) = error {
+                    return Err(error);
+                }
+            }
+            return Ok(candidates);
+        }
+        // `child::`, `attribute::` and `self::` candidate sets are the union of
+        // disjoint per-context axis lists, so positions survive the merge and
+        // the step never needs the per-context walk.
+        if matches!(axis, Axis::Child | Axis::Attribute | Axis::Self_) {
+            let candidates = self.axes.step(step, axis, set);
+            return self.filter_grouped(axis, candidates, &step.predicates);
+        }
+        let mut out = self.axes.set();
+        for node in set.to_vec(self.doc) {
+            let candidates = self.axis(axis, node)?;
+            let candidates = self.test(step, candidates);
+            for candidate in self.filter(candidates, &step.predicates)? {
+                out.insert(candidate);
             }
         }
-        let ids: Vec<u32> = mask.iter().map(|i| i as u32).collect();
+        Ok(out)
+    }
 
-        let mut out = Vec::new();
-        for ctx in contexts {
-            let node = self.doc.node(ctx.node_id());
-            if !matches!(node.kind(), NodeKind::Document | NodeKind::Element) {
-                continue;
+    /// Applies positional predicates to a candidate set whose groups are
+    /// disjoint, renumbering after every predicate.
+    fn filter_grouped(
+        &mut self,
+        axis: Axis,
+        candidates: Set,
+        predicates: &[Expr],
+    ) -> Result<Set, XPathError> {
+        let mut items: Vec<(NodeRef, u32)> = Vec::with_capacity(candidates.len());
+        candidates.for_each_node(self.doc, |node| {
+            let group = match axis {
+                Axis::Attribute => node.node_id(),
+                Axis::Child => self.doc.node(node.node_id()).parent(),
+                _ => node.node_id(),
+            };
+            items.push((node, group));
+        });
+
+        for predicate in predicates {
+            let mut sizes: FxHashMap<u32, u32> = FxHashMap::default();
+            for (_, group) in &items {
+                *sizes.entry(*group).or_default() += 1;
             }
-            let start = ctx.node_id() + 1;
-            let end = node.subtree_end();
-            let lo = ids.partition_point(|&id| id < start);
-            let hi = ids.partition_point(|&id| id < end);
-            out.extend(ids[lo..hi].iter().map(|&id| NodeRef::element(id)));
+            let mut seen: FxHashMap<u32, u32> = FxHashMap::default();
+            let mut kept = Vec::with_capacity(items.len());
+            for (node, group) in items {
+                let position = seen.entry(group).or_default();
+                *position += 1;
+                let ctx = Ctx {
+                    node,
+                    position: *position as usize,
+                    size: sizes[&group] as usize,
+                };
+                let keep = match self.eval(predicate, &ctx)? {
+                    Value::Number(n) => n == f64::from(*position),
+                    other => other.to_boolean(),
+                };
+                if keep {
+                    kept.push((node, group));
+                }
+            }
+            items = kept;
         }
-        self.visits += (ids.len() + contexts.len() + out.len()) as u64;
-        if self.visits > self.budget {
-            return Err(XPathError::TooComplex);
-        }
-        Ok(Some(out))
+
+        let n = self.doc.nodes.len();
+        Ok(Set::from_nodes(n, items.into_iter().map(|(node, _)| node)))
     }
 
     /// Applies predicates left to right with per-axis position semantics.
@@ -315,10 +398,6 @@ impl Evaluator<'_, '_> {
                 }
             }
         };
-        self.visits += out.len() as u64;
-        if self.visits > self.budget {
-            return Err(XPathError::TooComplex);
-        }
         Ok(out)
     }
 
@@ -329,7 +408,9 @@ impl Evaluator<'_, '_> {
         let mut out = Vec::new();
         let mut child = self.doc.node(node.node_id()).first_child();
         while child != NONE {
-            out.push(self.ref_of(child));
+            if !self.doc.node(child).is_doctype() {
+                out.push(self.ref_of(child));
+            }
             child = self.doc.node(child).next_sibling();
         }
         out
@@ -345,7 +426,10 @@ impl Evaluator<'_, '_> {
         }
         let start = node.node_id() + 1;
         let end = self.doc.node(node.node_id()).subtree_end();
-        (start..end).map(|id| self.ref_of(id)).collect()
+        (start..end)
+            .filter(|&id| !self.doc.node(id).is_doctype())
+            .map(|id| self.ref_of(id))
+            .collect()
     }
 
     fn ref_of(&self, id: u32) -> NodeRef {
@@ -353,10 +437,7 @@ impl Evaluator<'_, '_> {
             NodeKind::Document => NodeRef::document(),
             NodeKind::Element => NodeRef::element(id),
             NodeKind::Text => NodeRef::text(id),
-            // The XPath data model has comment nodes; they are not part of the
-            // supported subset yet, so they are mapped to text-shaped references
-            // that `node()` never matches.
-            NodeKind::Comment => NodeRef::text(id),
+            NodeKind::Comment => NodeRef::comment(id),
         }
     }
 
@@ -366,12 +447,23 @@ impl Evaluator<'_, '_> {
         match &step.test {
             NodeTest::Node => candidates
                 .into_iter()
-                .filter(|node| {
-                    node.kind() != RefKind::Text
-                        || (!outside_root(self.doc, node.node_id())
-                            && !text_continuation(self.doc, node.node_id()))
+                .filter(|node| match node.kind() {
+                    RefKind::Text => {
+                        !outside_root(self.doc, node.node_id())
+                            && !text_continuation(self.doc, node.node_id())
+                    }
+                    _ => true,
                 })
                 .collect(),
+            NodeTest::Comment => candidates
+                .into_iter()
+                .filter(|node| {
+                    node.kind() == RefKind::Comment && !self.doc.node(node.node_id()).is_doctype()
+                })
+                .collect(),
+            // The HTML tokenizer turns every processing instruction into a
+            // bogus comment, so there is nothing to match.
+            NodeTest::ProcessingInstruction => Vec::new(),
             NodeTest::Text => candidates
                 .into_iter()
                 .filter(|node| {
@@ -547,6 +639,11 @@ impl Evaluator<'_, '_> {
             }
             Func::Count => {
                 require_arity(func, args, 1)?;
+                // `count(//x)` only needs the size: keep the node-set in mask
+                // form instead of building the result list.
+                if let Expr::Path(path) = &args[0] {
+                    return Ok(Value::Number(self.path(path, ctx)?.len() as f64));
+                }
                 Ok(Value::Number(self.nodes(&args[0], ctx)?.len() as f64))
             }
             Func::Not => {
@@ -584,6 +681,14 @@ impl Evaluator<'_, '_> {
                 }
                 if args.is_empty() {
                     return Ok(Value::Str(ctx.node.string_value(self.doc).into_owned()));
+                }
+                // `string(//x)` needs the first node only.
+                if let Expr::Path(path) = &args[0] {
+                    let node = self.path(path, ctx)?.first(self.doc);
+                    return Ok(Value::Str(match node {
+                        Some(node) => node.string_value(self.doc).into_owned(),
+                        None => String::new(),
+                    }));
                 }
                 let value = self.eval(&args[0], ctx)?;
                 Ok(Value::Str(value.to_string(self.doc)))
@@ -788,6 +893,48 @@ fn arity_error(func: Func, got: usize) -> XPathError {
 }
 
 /// Sorts into document order and removes duplicates.
+/// Whether a predicate's value depends on the axis list of its context node,
+/// either through `position()`/`last()` or by producing a number (which XPath
+/// compares against the position).
+///
+/// Conservative: a false answer only costs the per-context path, a wrong true
+/// one would change results.
+fn position_dependent(expr: &Expr) -> bool {
+    match expr {
+        Expr::Path(_) | Expr::Literal(_) => false,
+        Expr::Number(_) | Expr::Negate(_) => true,
+        Expr::Filter {
+            primary,
+            predicates,
+        } => position_dependent(primary) || predicates.iter().any(position_dependent),
+        Expr::Union(left, right) | Expr::Binary(_, left, right) => {
+            matches!(
+                expr,
+                Expr::Binary(
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod,
+                    _,
+                    _
+                )
+            ) || position_dependent(left)
+                || position_dependent(right)
+        }
+        Expr::Call(func, args) => {
+            matches!(
+                func,
+                Func::Position
+                    | Func::Last
+                    | Func::Count
+                    | Func::Number
+                    | Func::Sum
+                    | Func::StringLength
+                    | Func::Floor
+                    | Func::Ceiling
+                    | Func::Round
+            ) || args.iter().any(position_dependent)
+        }
+    }
+}
+
 fn sorted(mut nodes: Vec<NodeRef>) -> Vec<NodeRef> {
     nodes.sort_unstable_by_key(|node| node.order_key());
     nodes.dedup();
@@ -796,7 +943,7 @@ fn sorted(mut nodes: Vec<NodeRef>) -> Vec<NodeRef> {
 
 /// ASCII-case-insensitive name comparison, since HTML tag and attribute names
 /// are case-insensitive but the DOM keeps the author's spelling.
-fn name_eq(candidate: &[u8], name: &str) -> bool {
+pub(super) fn name_eq(candidate: &[u8], name: &str) -> bool {
     candidate.len() == name.len() && candidate.eq_ignore_ascii_case(name.as_bytes())
 }
 

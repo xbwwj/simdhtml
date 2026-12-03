@@ -4,6 +4,8 @@
 //! tag codes are matched directly against the tag-code column. The resulting
 //! node masks are used by CSS and XPath evaluation to narrow candidate sets.
 
+use simdhtml::document::node::NodeKind;
+use simdhtml::document::tape::KIND_MASK;
 use simdhtml::document::{Document, NONE};
 
 use crate::bitset::BitSet;
@@ -173,6 +175,135 @@ unsafe fn tag_code_mask_avx2(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
                 if node != NONE {
                     mask.insert(node as usize);
                 }
+            }
+        }
+    }
+}
+
+/// Adds nodes whose kind column, masked with [`KIND_MASK`], matches `kind`.
+///
+/// Unlike [`tag_code_mask`] the column is indexed by node id, so this needs no
+/// reverse mapping.
+pub(crate) fn kind_mask(doc: &Document<'_>, kind: NodeKind, mask: &mut BitSet) {
+    let needle = kind.bits();
+    #[cfg(target_arch = "x86_64")]
+    {
+        let features = simdhtml::simd::simd_features();
+        if doc.nodes.kind.len() >= 64 && features.avx512 {
+            unsafe { kind_mask_avx512(doc, needle, mask) };
+            return;
+        }
+        if doc.nodes.kind.len() >= 32 && features.avx2 {
+            unsafe { kind_mask_avx2(doc, needle, mask) };
+            return;
+        }
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        if doc.nodes.kind.len() >= 16 {
+            unsafe { kind_mask_neon(doc, needle, mask) };
+            return;
+        }
+    }
+
+    kind_mask_scalar(doc, needle, mask);
+}
+
+fn kind_mask_scalar(doc: &Document<'_>, needle: u8, mask: &mut BitSet) {
+    for (id, &byte) in doc.nodes.kind.iter().enumerate() {
+        if byte & KIND_MASK == needle {
+            mask.insert(id);
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn kind_mask_avx512(doc: &Document<'_>, needle: u8, mask: &mut BitSet) {
+    use std::arch::x86_64::{
+        __m512i, _mm512_and_si512, _mm512_cmpeq_epi8_mask, _mm512_loadu_si512, _mm512_set1_epi8,
+    };
+    unsafe {
+        let kinds = &doc.nodes.kind;
+        let kind_bits = _mm512_set1_epi8(KIND_MASK as i8);
+        let needle_v = _mm512_set1_epi8(needle as i8);
+        let mut i = 0usize;
+        while i + 64 <= kinds.len() {
+            let v = _mm512_loadu_si512(kinds.as_ptr().add(i).cast::<__m512i>());
+            let mut bits = _mm512_cmpeq_epi8_mask(_mm512_and_si512(v, kind_bits), needle_v);
+            while bits != 0 {
+                let j = bits.trailing_zeros() as usize;
+                mask.insert(i + j);
+                bits &= bits - 1;
+            }
+            i += 64;
+        }
+        for (offset, &byte) in kinds[i..].iter().enumerate() {
+            if byte & KIND_MASK == needle {
+                mask.insert(i + offset);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn kind_mask_avx2(doc: &Document<'_>, needle: u8, mask: &mut BitSet) {
+    use std::arch::x86_64::{
+        __m256i, _mm256_and_si256, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8,
+        _mm256_set1_epi8,
+    };
+    unsafe {
+        let kinds = &doc.nodes.kind;
+        let kind_bits = _mm256_set1_epi8(KIND_MASK as i8);
+        let needle_v = _mm256_set1_epi8(needle as i8);
+        let mut i = 0usize;
+        while i + 32 <= kinds.len() {
+            let v = _mm256_loadu_si256(kinds.as_ptr().add(i).cast::<__m256i>());
+            let mut bits =
+                _mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_and_si256(v, kind_bits), needle_v))
+                    as u32;
+            while bits != 0 {
+                let j = bits.trailing_zeros() as usize;
+                mask.insert(i + j);
+                bits &= bits - 1;
+            }
+            i += 32;
+        }
+        for (offset, &byte) in kinds[i..].iter().enumerate() {
+            if byte & KIND_MASK == needle {
+                mask.insert(i + offset);
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon")]
+unsafe fn kind_mask_neon(doc: &Document<'_>, needle: u8, mask: &mut BitSet) {
+    use std::arch::aarch64::{vandq_u8, vceqq_u8, vdupq_n_u8, vld1q_u8};
+
+    use simdhtml::simd::neon::movemask_u16;
+
+    unsafe {
+        let kinds = &doc.nodes.kind;
+        let kind_bits = vdupq_n_u8(KIND_MASK);
+        let needle_v = vdupq_n_u8(needle);
+        let mut i = 0usize;
+        while i + 16 <= kinds.len() {
+            let v = vld1q_u8(kinds.as_ptr().add(i));
+            let mut bits = movemask_u16(vceqq_u8(vandq_u8(v, kind_bits), needle_v));
+            while bits != 0 {
+                let j = bits.trailing_zeros() as usize;
+                mask.insert(i + j);
+                bits &= bits - 1;
+            }
+            i += 16;
+        }
+        for (offset, &byte) in kinds[i..].iter().enumerate() {
+            if byte & KIND_MASK == needle {
+                mask.insert(i + offset);
             }
         }
     }

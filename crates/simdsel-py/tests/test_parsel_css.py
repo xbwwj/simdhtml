@@ -79,6 +79,8 @@ CASES = [
     ("nested", "*::text"),
     ("textual", "div::text"),
     ("textual", "div ::text"),
+    # Documented difference in docs/compatibility.md: a bare `*` before a
+    # pseudo-element stays a real step here, so `A`'s own text is excluded.
     pytest.param("textual", "div *::text", marks=pytest.mark.xfail(strict=True, reason="parsel includes the context element in A *::text")),
     ("nested", "::text"),
     ("case", "DIV.Box"),

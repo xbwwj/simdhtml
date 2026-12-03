@@ -42,7 +42,7 @@ impl PyNode {
     fn from_selection(selection: &Selection<'static>) -> Self {
         let item = match selection.first() {
             Some(node) => match node.kind() {
-                RefKind::Element | RefKind::Document => Item::Node(node),
+                RefKind::Element | RefKind::Document | RefKind::Comment => Item::Node(node),
                 // parsel models text and attribute results as strings.
                 RefKind::Text | RefKind::Attribute => Item::Text(node.text().into_owned()),
             },

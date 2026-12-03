@@ -538,11 +538,8 @@ impl Parser {
             return Ok(match name.as_str() {
                 "text" => NodeTest::Text,
                 "node" => NodeTest::Node,
-                "comment" | "processing-instruction" => {
-                    return Err(XPathError::Unsupported(
-                        "comment()/processing-instruction() node tests",
-                    ));
-                }
+                "comment" => NodeTest::Comment,
+                "processing-instruction" => NodeTest::ProcessingInstruction,
                 _ => return Err(self.error("expected a node test function")),
             });
         }

@@ -24,6 +24,8 @@ simdsel supports the `::text` and `::attr(name)` extensions familiar from Parsel
 
 There is one difference when chaining selectors: in simdsel, `css()` searches within the current results, but does not automatically match the current element itself. Parsel includes the current element through its `descendant-or-self::` behavior. Use `:scope` when you also want to match the current element in simdsel.
 
+A bare `*` before a pseudo-element keeps its meaning: `A *::text` selects the text of `A`'s descendant elements, so text that is a direct child of `A` stays out. Parsel's cssselect folds that `*` into `descendant-or-self`, which makes `A *::text` the same query as `A ::text` there and also returns `A`'s own text and attributes. The `A ::text` form (without the `*`) matches Parsel, and so does `A > *::text`.
+
 Positional pseudo-classes may also return different results for malformed HTML, since the two libraries can build different trees.
 
 ## XPath support
@@ -33,8 +35,9 @@ simdsel supports the XPath 1.0 core, including node tests, common axes, predicat
 Some features are not currently supported:
 
 - The `following`, `preceding`, `ancestor-or-self` and `namespace` axes.
-- The `comment()` and `processing-instruction()` node tests.
 - Variables. Namespace prefixes are rejected too: write the local name (`rect`, not `svg:rect`).
+
+Comments are nodes, as in lxml: `//comment()` selects them, `//node()` includes them, and a comment ends a text run, so `<p>a<!--c-->b</p>` has two text nodes rather than one. `string()` of a comment is its data, without the `<!--` and `-->`. A doctype is not part of the XPath data model, so no expression returns it. `processing-instruction()` matches nothing: the HTML tokenizer turns `<?...>` into a bogus comment, which `comment()` does match.
 
 Text and attribute nodes are returned as strings. Scalar results are also converted to strings. For example, `count()` returns `"1.0"`, while boolean results are `"1"` or `"0"`.
 

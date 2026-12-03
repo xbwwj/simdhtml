@@ -3,6 +3,7 @@
 pub(crate) mod ast;
 pub(crate) mod eval;
 pub(crate) mod parser;
+pub(crate) mod set;
 pub mod value;
 
 use value::{NodeRef, Value};
@@ -31,6 +32,31 @@ impl XPath {
     /// Evaluates the expression against `doc`.
     pub fn eval(&self, doc: &Document<'_>) -> Result<Value, Error> {
         eval::evaluate(doc, &self.expr).map_err(Error::XPath)
+    }
+
+    /// Number of nodes the expression selects.
+    ///
+    /// Unlike [`eval`](Self::eval) this does not build the result list, so it is
+    /// the cheap way to test for a match.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the expression does not evaluate to a node-set.
+    pub fn count(&self, doc: &Document<'_>) -> Result<usize, Error> {
+        eval::evaluate_nodes(doc, &self.expr)
+            .map(|set| set.len())
+            .map_err(Error::XPath)
+    }
+
+    /// First node the expression selects, in document order.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the expression does not evaluate to a node-set.
+    pub fn first(&self, doc: &Document<'_>) -> Result<Option<NodeRef>, Error> {
+        eval::evaluate_nodes(doc, &self.expr)
+            .map(|set| set.first(doc))
+            .map_err(Error::XPath)
     }
 
     /// Evaluates the expression with `node` as the context node.

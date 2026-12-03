@@ -79,6 +79,11 @@ pub(super) enum NodeTest {
     Name(String),
     /// `text()`.
     Text,
+    /// `comment()`.
+    Comment,
+    /// `processing-instruction()`; HTML has no processing instruction nodes,
+    /// the tokenizer turns them into bogus comments.
+    ProcessingInstruction,
     /// `node()`.
     Node,
 }

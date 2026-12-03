@@ -583,14 +583,51 @@ fn build_without_repair(
 ) -> (DocumentFlags, Vec<Diagnostic>) {
     let mut stack: Vec<u32> = Vec::new();
     let mut texts = TextRuns::new(index).peekable();
+    // Comments, processing instructions, bogus comments and doctypes: the
+    // scanner masked them into regions and the tape keeps them as nodes, so the
+    // no-repair mode has to interleave them with the tags and text runs.
+    let mut comments: Vec<(u32, u32, bool)> = index
+        .opaque_regions
+        .iter()
+        .filter_map(|region| match region.kind {
+            crate::scanner::region::RegionKind::Comment => {
+                Some((region.span.start, region.span.end, false))
+            }
+            crate::scanner::region::RegionKind::Doctype => {
+                Some((region.span.start, region.span.end, true))
+            }
+            _ => None,
+        })
+        .collect();
+    comments.sort_unstable();
+    let mut ci = 0usize;
     let mut ti = 0usize;
     let mut diagnostics = Vec::new();
-    while ti < tokens.tags.len() || texts.peek().is_some() {
-        let take_tag = match texts.peek() {
-            None => true,
-            Some(run) => ti < tokens.tags.len() && tokens.tags[ti].span.start <= run.span.start,
+    while ti < tokens.tags.len() || texts.peek().is_some() || ci < comments.len() {
+        // The earliest of the next tag, the next text run and the next comment
+        // region wins, so document order is preserved.  `u32::MAX` stands for
+        // "exhausted" and keeps this branch-free in the common case.
+        let next_comment = comments.get(ci).map_or(u32::MAX, |&(start, _, _)| start);
+        let next_text = texts.peek().map_or(u32::MAX, |run| run.span.start);
+        let next_tag = if ti < tokens.tags.len() {
+            tokens.tags[ti].span.start
+        } else {
+            u32::MAX
         };
-        if !take_tag {
+        if next_comment <= next_text && next_comment <= next_tag {
+            let (start, end, is_doctype) = comments[ci];
+            ci += 1;
+            // A processing instruction that hits EOF inside its target emits
+            // nothing (`<?`, `<?hey`); a bogus comment is emitted like any
+            // other comment.
+            let dropped_pi = input[start as usize..end as usize].starts_with(b"<?")
+                && crate::token_data::pi_form(input, start..end) == crate::token_data::PiForm::Drop;
+            if is_doctype || !dropped_pi {
+                builder.insert_comment(start..end, is_doctype);
+            }
+            continue;
+        }
+        if next_text < next_tag {
             let run = texts.next().expect("peeked");
             builder.insert_characters(run);
             continue;

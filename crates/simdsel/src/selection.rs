@@ -196,7 +196,7 @@ impl<'a> Selection<'a> {
             match node.kind() {
                 RefKind::Element => {}
                 RefKind::Document => return Err(DropError::Root),
-                RefKind::Text | RefKind::Attribute => {
+                RefKind::Text | RefKind::Comment | RefKind::Attribute => {
                     return Err(DropError::PseudoElement);
                 }
             }
@@ -258,7 +258,7 @@ impl<'a> Selection<'a> {
                 match node.kind() {
                     RefKind::Document => roots.push(ROOT),
                     RefKind::Element => roots.push(node.node_id()),
-                    RefKind::Text | RefKind::Attribute => {}
+                    RefKind::Text | RefKind::Comment | RefKind::Attribute => {}
                 }
             }
         }
@@ -474,7 +474,8 @@ impl<'a> Node<'a> {
 fn node_ref_of(raw: &RawDocument<'_>, id: u32) -> NodeRef {
     match raw.node(id).kind() {
         NodeKind::Element => NodeRef::element(id),
-        NodeKind::Text | NodeKind::Comment => NodeRef::text(id),
+        NodeKind::Text => NodeRef::text(id),
+        NodeKind::Comment => NodeRef::comment(id),
         NodeKind::Document => NodeRef::document(),
     }
 }
@@ -486,13 +487,19 @@ fn node_value<'a>(raw: &'a RawDocument<'_>, node: NodeRef) -> Cow<'a, str> {
                 .expect("Document input is valid UTF-8"),
         ),
         RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(raw),
+        RefKind::Comment => Cow::Borrowed(
+            std::str::from_utf8(dom::outer_html(raw, node.node_id()))
+                .expect("Document input is valid UTF-8"),
+        ),
     }
 }
 
 fn node_text<'a>(doc: &'a Document<'_>, node: NodeRef) -> Cow<'a, str> {
     match node.kind() {
         RefKind::Element => Cow::Owned(text_content(doc, node.node_id())),
-        RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(doc.as_raw()),
+        RefKind::Text | RefKind::Attribute | RefKind::Document | RefKind::Comment => {
+            node.string_value(doc.as_raw())
+        }
     }
 }
 
@@ -520,6 +527,14 @@ fn text_content(doc: &Document<'_>, node: u32) -> String {
 }
 
 fn node_html(doc: &Document<'_>, node: NodeRef) -> String {
+    if node.kind() == RefKind::Comment {
+        let raw = doc.as_raw();
+        let current = raw.node(node.node_id());
+        let span = current.span();
+        return std::str::from_utf8(&raw.input[span.start as usize..current.outer_end() as usize])
+            .expect("Document input is valid UTF-8")
+            .to_owned();
+    }
     if node.kind() != RefKind::Element && node.kind() != RefKind::Document {
         return node.string_value(doc.as_raw()).into_owned();
     }

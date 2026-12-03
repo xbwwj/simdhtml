@@ -73,6 +73,32 @@ impl BitSet {
         *word != old
     }
 
+    /// Sets every bit in `range`.
+    ///
+    /// # Panics
+    ///
+    /// If `range.end` is outside this bitset's domain.
+    pub fn insert_range(&mut self, range: std::ops::Range<usize>) {
+        let (start, end) = (range.start, range.end);
+        if start >= end {
+            return;
+        }
+        assert!(end <= self.domain_size);
+        let (start_word, start_bit) = (start / 64, start % 64);
+        let (end_word, end_bit) = (end / 64, end % 64);
+        if start_word == end_word {
+            self.words[start_word] |= (!0u64 << start_bit) & (!0u64 >> (63 - (end_bit - 1)));
+            return;
+        }
+        self.words[start_word] |= !0u64 << start_bit;
+        for word in &mut self.words[start_word + 1..end_word] {
+            *word = !0u64;
+        }
+        if end_bit != 0 {
+            self.words[end_word] |= !0u64 >> (64 - end_bit);
+        }
+    }
+
     /// Sets `self = self | other`. Returns whether `self` was modified.
     pub fn union(&mut self, other: &Self) -> bool {
         assert_eq!(self.domain_size, other.domain_size);
@@ -190,5 +216,25 @@ mod tests {
 
         a.clear();
         assert!(a.is_empty());
+    }
+
+    #[test]
+    fn insert_range_covers_partial_words() {
+        let mut b = BitSet::new_empty(200);
+        b.insert_range(3..5);
+        b.insert_range(60..70);
+        b.insert_range(120..200);
+        assert_eq!(
+            b.iter().collect::<Vec<_>>(),
+            (3..5).chain(60..70).chain(120..200).collect::<Vec<_>>()
+        );
+
+        let mut c = BitSet::new_empty(200);
+        c.insert_range(5..5);
+        assert!(c.is_empty());
+
+        let mut d = BitSet::new_empty(128);
+        d.insert_range(0..128);
+        assert_eq!(d.count(), 128);
     }
 }

@@ -32,9 +32,6 @@ pub enum XPathError {
 
     #[error("xpath evaluation error: {0}")]
     Eval(String),
-
-    #[error("xpath expression exceeded the evaluation budget")]
-    TooComplex,
 }
 
 /// Why a parsel-style `drop()` could not remove a node.

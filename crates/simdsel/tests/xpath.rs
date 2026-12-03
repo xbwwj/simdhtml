@@ -159,7 +159,6 @@ fn unsupported_syntax_is_rejected() {
     for expr in [
         "//a/following::b",
         "//a/preceding::b",
-        "//comment()",
         "//*[$var]",
         "count(",
         "//",
@@ -227,4 +226,68 @@ fn language_function() {
     for (expr, expected) in cases {
         assert_eq!(values(&document, expr), *expected, "expression {expr}");
     }
+}
+
+/// Overlapping context nodes must not repeat each other's traversals: nested
+/// `//x//y` used to materialise one copy of every descendant per ancestor.
+#[test]
+fn nested_descendant_contexts_stay_linear() {
+    let html = format!(
+        "<html><body>{}{}</body></html>",
+        "<div>".repeat(2000),
+        "</div>".repeat(2000)
+    );
+    let doc = doc(&html);
+    assert_eq!(values(&doc, "count(//div//div)"), vec!["1999".to_owned()]);
+    assert_eq!(values(&doc, "count(//*//*)"), vec!["2001".to_owned()]);
+}
+
+/// Comments are XPath nodes, they end a text run, and a doctype is not a node.
+#[test]
+fn comments_are_nodes_and_end_text_runs() {
+    let document = doc("<html><body><p>a<!--c-->b</p></body></html>");
+    assert_eq!(values(&document, "//text()"), vec!["a", "b"]);
+    assert_eq!(values(&document, "//comment()"), vec!["c"]);
+    assert_eq!(values(&document, "string(//comment())"), vec!["c"]);
+    assert_eq!(values(&document, "count(//node())"), vec!["6"]);
+
+    let doctype = doc("<!DOCTYPE html><html><body><p>x</p></body></html>");
+    assert_eq!(values(&doctype, "count(//node())"), vec!["4"]);
+    assert_eq!(values(&doctype, "//comment()"), Vec::<String>::new());
+}
+
+/// `count`/`first` project without building the node list.
+#[test]
+fn projections_match_eval() {
+    let document = doc(PAGE);
+    for expr in [
+        "//p",
+        "//div//p",
+        "//div[@id='a']/p",
+        "//p[1]",
+        "(//p)[2]",
+        "//a/@href",
+    ] {
+        let path = XPath::new(expr).unwrap();
+        let nodes = match path.eval(document.as_raw()).unwrap() {
+            Value::Nodes(nodes) => nodes,
+            other => panic!("{expr}: {other:?}"),
+        };
+        assert_eq!(
+            path.count(document.as_raw()).unwrap(),
+            nodes.len(),
+            "{expr}"
+        );
+        assert_eq!(
+            path.first(document.as_raw()).unwrap(),
+            nodes.first().copied(),
+            "{expr}"
+        );
+    }
+    assert!(
+        XPath::new("count(//p)")
+            .unwrap()
+            .count(document.as_raw())
+            .is_err()
+    );
 }

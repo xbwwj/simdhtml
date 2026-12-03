@@ -10,7 +10,11 @@ pub(crate) const RAW_TEXT_BIT: u8 = 0b100;
 /// Set on [`NodeKind::Comment`] nodes that are doctypes.
 pub(crate) const DOCTYPE_BIT: u8 = 0b0100_0000;
 
-pub(crate) const KIND_MASK: u8 = 0b011;
+/// Low bits of [`NodeTape::kind`] that hold the [`NodeKind`].
+///
+/// The column packs the raw-text and doctype flags and the namespace alongside
+/// the kind, so bulk consumers mask with this before comparing.
+pub const KIND_MASK: u8 = 0b011;
 
 /// The `NodeTape` is a mixed SoA/AoS preorder recording of all the nodes in a document.
 ///

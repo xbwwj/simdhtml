@@ -13,6 +13,9 @@ pub enum RefKind {
     Element,
     /// A text node.
     Text,
+    /// A comment (or a processing instruction, which the HTML tokenizer turns
+    /// into a bogus comment).
+    Comment,
     /// An attribute node; the [`NodeRef`]'s node id is the owning element.
     Attribute,
 }
@@ -44,6 +47,11 @@ impl NodeRef {
     /// A text-node reference.
     pub fn text(id: u32) -> Self {
         Self::new(RefKind::Text, id, NONE)
+    }
+
+    /// A comment-node reference.
+    pub fn comment(id: u32) -> Self {
+        Self::new(RefKind::Comment, id, NONE)
     }
 
     /// An attribute-node reference (owned by element `id`, flat index `attr`).
@@ -94,6 +102,15 @@ impl NodeRef {
                 }
             },
             RefKind::Element => Cow::Owned(crate::dom::text_content(doc, self.id)),
+            // A comment's string-value is its data, without the delimiters.
+            RefKind::Comment => {
+                let span = doc.node(self.id).span();
+                let data = simdhtml::token_data::comment_data(&doc.input, span);
+                Cow::Borrowed(
+                    std::str::from_utf8(&doc.input[data.start as usize..data.end as usize])
+                        .expect("Document input is valid UTF-8"),
+                )
+            }
             // The root node's string-value is that of its element child: text
             // before/after the root element is not in the XPath data model.
             RefKind::Document => {
