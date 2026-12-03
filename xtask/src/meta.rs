@@ -73,6 +73,21 @@ fn cpu() -> String {
             return tidy(&value);
         }
     }
+    #[cfg(target_os = "windows")]
+    if let Ok(output) = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)",
+        ])
+        .output()
+    {
+        let value = String::from_utf8_lossy(&output.stdout);
+        if output.status.success() && !value.trim().is_empty() {
+            return tidy(&value);
+        }
+    }
     std::env::consts::ARCH.to_string()
 }
 

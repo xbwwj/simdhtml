@@ -1,4 +1,4 @@
-//! Trigger corpus fetching; the implementation lives in `corpus`.
+//! Fetch and prepare corpus data.
 
 use anyhow::{Result, anyhow};
 

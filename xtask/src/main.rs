@@ -1,13 +1,13 @@
-mod bench;
-mod data;
-mod meta;
-mod plot;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+
+mod bench;
+mod data;
+mod meta;
+mod plot;
 
 #[derive(Parser)]
 #[command(name = "xtask", about = "Repository tasks")]
