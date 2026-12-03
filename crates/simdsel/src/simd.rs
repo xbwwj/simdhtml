@@ -1,16 +1,16 @@
-//! Byte-column masks over the document's tag and attribute tables.
+//! SIMD-accelerated candidate masks for tag and attribute lookup.
 //!
-//! Both engines start a query from a name: CSS builds one mask per tag or
-//! attribute name and combines masks with bit operations, XPath narrows a
-//! descendant step to the elements with one tag code.  A name mask is a scan of
-//! a dense column, which is what the SIMD kernels here do.
+//! Tag and attribute names are resolved by scanning their byte ranges, while
+//! tag codes are matched directly against the tag-code column. The resulting
+//! node masks are used by CSS and XPath evaluation to narrow candidate sets.
 
 use simdhtml::document::{Document, NONE};
 
 use crate::bitset::BitSet;
 
-/// Scalar key mask used when AVX2 is unavailable or the key is too long.
-fn key_mask_scalar(
+/// Builds a node mask by comparing tag or attribute names using scalar
+/// ASCII case-insensitive matching.
+fn name_mask_scalar(
     doc: &Document<'_>,
     starts: &[u32],
     lens: &[u16],
@@ -35,13 +35,14 @@ fn key_mask_scalar(
     }
 }
 
-/// Sets every element whose tag code is `code`: one byte per tag token makes
-/// this a dense `cmpeq`+`movemask` scan (measured 0.22 vs 7.90 cycles per tag).
+/// Adds nodes whose tag code matches `code` to `mask`.
+///
+/// Scans the dense tag-code column using the best available SIMD
+/// implementation, falling back to scalar matching when necessary.
 pub(crate) fn tag_code_mask(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
     #[cfg(target_arch = "x86_64")]
     {
         let features = simdhtml::simd::simd_features();
-
         if doc.tags.code.len() >= 64 && features.avx512 {
             unsafe { tag_code_mask_avx512(doc, code, mask) };
             return;
@@ -177,15 +178,13 @@ unsafe fn tag_code_mask_avx2(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
     }
 }
 
-/// Folds `A-Z` to `a-z` in 8-bit lanes.
+/// Converts ASCII `A-Z` to `a-z` in each byte lane.
 ///
-/// `| 0x20` alone would also merge `@`/`` ` ``, `[`/`{` and every non-ASCII pair
-/// (`0xC3`/`0xE3`), all of which are legal bytes in an HTML name.  Comparing the
-/// range against `A-Z` folds ASCII letters only, and leaves `0x80` and above
-/// untouched because they are negative as `i8`.
+/// Other bytes are preserved. In particular, this avoids the incorrect
+/// equivalences introduced by blindly OR-ing every byte with `0x20`.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn fold_ascii_lower(v: std::arch::x86_64::__m256i) -> std::arch::x86_64::__m256i {
+unsafe fn ascii_lowercase_256(v: std::arch::x86_64::__m256i) -> std::arch::x86_64::__m256i {
     use std::arch::x86_64::{
         _mm256_and_si256, _mm256_cmpgt_epi8, _mm256_or_si256, _mm256_set1_epi8,
     };
@@ -197,13 +196,15 @@ unsafe fn fold_ascii_lower(v: std::arch::x86_64::__m256i) -> std::arch::x86_64::
     _mm256_or_si256(v, _mm256_and_si256(upper, _mm256_set1_epi8(0x20)))
 }
 
-/// Key count below which the scalar loop beats a vector scan.
-const KEY_MASK_MIN: usize = 64;
+/// Minimum number of names required to use the SIMD name-matching path.
+const NAME_MASK_SIMD_THRESHOLD: usize = 64;
 
-/// Builds a node mask for a short, case-insensitive key (tag or attribute name).
-/// `starts`/`lens` are the key spans; `resolve` maps a key index to its element
-/// (`NONE` for keys that own none, such as end tags).
-pub(crate) fn key_mask(
+/// Builds a node mask for elements with the given tag or attribute name.
+///
+/// Compares names using ASCII case-insensitive matching. The source table
+/// is described by byte offsets and lengths, while `resolve` maps each
+/// matching entry to its owning element.
+pub(crate) fn name_mask(
     doc: &Document<'_>,
     starts: &[u32],
     lens: &[u16],
@@ -213,22 +214,22 @@ pub(crate) fn key_mask(
     mask: &mut BitSet,
 ) {
     let needle = name.as_bytes();
-    if count >= KEY_MASK_MIN && !needle.is_empty() && needle.len() <= 8 {
+    if count >= NAME_MASK_SIMD_THRESHOLD && !needle.is_empty() && needle.len() <= 8 {
         #[cfg(target_arch = "x86_64")]
         {
-            if std::is_x86_feature_detected!("avx2") {
+            if simdhtml::simd::simd_features().avx2 {
                 // SAFETY: AVX2 checked above; the kernel bounds-checks its tail.
-                unsafe { key_mask_avx2(doc, starts, lens, count, needle, resolve, mask) };
+                unsafe { name_mask_avx2(doc, starts, lens, count, needle, resolve, mask) };
                 return;
             }
         }
     }
-    key_mask_scalar(doc, starts, lens, count, needle, resolve, mask);
+    name_mask_scalar(doc, starts, lens, count, needle, resolve, mask);
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn key_mask_avx2(
+unsafe fn name_mask_avx2(
     doc: &Document<'_>,
     starts: &[u32],
     lens: &[u16],
@@ -239,14 +240,15 @@ unsafe fn key_mask_avx2(
 ) {
     unsafe {
         if needle.len() <= 4 {
-            key_mask_avx2_4(doc, starts, lens, count, needle, resolve, mask);
+            key_mask_avx2_u32(doc, starts, lens, count, needle, resolve, mask);
         } else {
-            key_mask_avx2_8(doc, starts, lens, count, needle, resolve, mask);
+            key_mask_avx2_u64(doc, starts, lens, count, needle, resolve, mask);
         }
     }
 
+    /// Matches names using 32-bit gathered input words.
     #[target_feature(enable = "avx2")]
-    unsafe fn key_mask_avx2_4(
+    unsafe fn key_mask_avx2_u32(
         doc: &Document<'_>,
         starts: &[u32],
         lens: &[u16],
@@ -290,7 +292,7 @@ unsafe fn key_mask_avx2(
                 }
                 let idx = _mm256_loadu_si256(starts_ptr.add(i).cast::<__m256i>());
                 let gathered = _mm256_i32gather_epi32(input.cast::<i32>(), idx, 1);
-                let masked = _mm256_and_si256(fold_ascii_lower(gathered), byte_mask);
+                let masked = _mm256_and_si256(ascii_lowercase_256(gathered), byte_mask);
                 let bytes_ok = _mm256_cmpeq_epi32(masked, expected);
                 let lenv =
                     _mm256_cvtepu16_epi32(_mm_loadu_si128(lens_ptr.add(i).cast::<__m128i>()));
@@ -309,7 +311,7 @@ unsafe fn key_mask_avx2(
                 }
                 i += 8;
             }
-            key_mask_scalar(
+            name_mask_scalar(
                 doc,
                 &starts[i..],
                 &lens[i..],
@@ -321,8 +323,9 @@ unsafe fn key_mask_avx2(
         }
     }
 
+    /// Matches names using 64-bit gathered input words.
     #[target_feature(enable = "avx2")]
-    unsafe fn key_mask_avx2_8(
+    unsafe fn key_mask_avx2_u64(
         doc: &Document<'_>,
         starts: &[u32],
         lens: &[u16],
@@ -367,7 +370,7 @@ unsafe fn key_mask_avx2(
                 }
                 let idx = _mm_loadu_si128(starts_ptr.add(i).cast::<__m128i>());
                 let gathered = _mm256_i32gather_epi64(input.cast::<i64>(), idx, 1);
-                let masked = _mm256_and_si256(fold_ascii_lower(gathered), byte_mask);
+                let masked = _mm256_and_si256(ascii_lowercase_256(gathered), byte_mask);
                 let bytes_ok = _mm256_cmpeq_epi64(masked, expected);
                 let lenv =
                     _mm256_cvtepu16_epi32(_mm_loadu_si128(lens_ptr.add(i).cast::<__m128i>()));
@@ -386,7 +389,7 @@ unsafe fn key_mask_avx2(
                 }
                 i += 4;
             }
-            key_mask_scalar(
+            name_mask_scalar(
                 doc,
                 &starts[i..],
                 &lens[i..],
@@ -403,27 +406,24 @@ unsafe fn key_mask_avx2(
 mod tests {
     use super::*;
 
-    /// `KEY_MASK_MIN` elements carrying attribute `name`, preceded by one element
-    /// per `extra` name: keys past the first `KEY_MASK_MIN` fall into a kernel's
-    /// scalar tail, so the interesting names go first.
-    fn key_doc(name: &str, extra: &[&str]) -> (Vec<u8>, usize) {
+    fn make_name_mask_input(name: &str, extra: &[&str]) -> Vec<u8> {
         let mut html = String::new();
         for extra in extra {
             html.push_str("<i ");
             html.push_str(extra);
             html.push_str("=1>");
         }
-        for _ in 0..KEY_MASK_MIN {
+        for _ in 0..NAME_MASK_SIMD_THRESHOLD {
             html.push_str("<i ");
             html.push_str(name);
             html.push_str("=1>");
         }
-        (html.into_bytes(), KEY_MASK_MIN + extra.len())
+        html.into_bytes()
     }
 
-    fn attr_key_mask(doc: &Document<'_>, name: &str) -> Vec<u32> {
+    fn attribute_name_mask(doc: &Document<'_>, name: &str) -> Vec<u32> {
         let mut mask = BitSet::new_empty(doc.nodes.len());
-        key_mask(
+        name_mask(
             doc,
             &doc.attrs.name_start,
             &doc.attrs.name_len,
@@ -439,20 +439,28 @@ mod tests {
     }
 
     #[test]
-    fn key_mask_ignores_ascii_case() {
-        let (html, keys) = key_doc("ab", &["AB"]);
-        let doc = Document::parse(&html).expect("parse");
-        assert_eq!(doc.attrs.len(), keys);
-        assert_eq!(attr_key_mask(&doc, "ab").len(), keys);
+    fn attribute_names_match_ascii_case_insensitively() {
+        let html = b"<i ab=1><i AB=1><i Ab=1><i ac=1>";
+        let doc = Document::parse(html).unwrap();
+
+        let matches = attribute_name_mask(&doc, "ab");
+
+        assert_eq!(
+            matches,
+            vec![
+                doc.tags.element[0],
+                doc.tags.element[1],
+                doc.tags.element[2]
+            ]
+        );
     }
 
     #[test]
-    fn key_mask_folds_letters_only() {
-        // `[` and `{` differ only in bit 5: folding every byte would make the
-        // selector name `{` match the attribute name `[`.
-        let (html, _) = key_doc("ab", &["["]);
+    fn attribute_names_do_not_fold_non_ascii_bytes() {
+        let html = make_name_mask_input("ab", &["["]);
         let doc = Document::parse(&html).expect("parse");
-        assert_eq!(attr_key_mask(&doc, "{"), Vec::<u32>::new());
-        assert_eq!(attr_key_mask(&doc, "["), vec![doc.tags.element[0]]);
+
+        assert_eq!(attribute_name_mask(&doc, "{"), Vec::<u32>::new());
+        assert_eq!(attribute_name_mask(&doc, "["), vec![doc.tags.element[0]]);
     }
 }

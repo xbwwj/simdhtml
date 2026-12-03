@@ -6,7 +6,7 @@ use simdhtml::document::{Document, NONE, ROOT};
 use crate::bitset::BitSet;
 use crate::error::Result;
 use crate::record::{MatchKind, MatchRecord};
-use crate::simd::{key_mask, tag_code_mask};
+use crate::simd::{name_mask, tag_code_mask};
 
 use super::ast::{
     AttrOp, AttrPred, Combinator, Complex, Compound, Pseudo, PseudoElement, RelativeSelector,
@@ -396,7 +396,7 @@ impl<'a> Eval<'a> {
         let code = simdhtml::tag_code::code_of(name.as_bytes());
         if code == 0 {
             // No dedicated code: fall back to folding and comparing name spans.
-            key_mask(
+            name_mask(
                 self.doc,
                 &self.doc.tags.name_start,
                 &self.doc.tags.name_len,
@@ -435,7 +435,7 @@ impl<'a> Eval<'a> {
             return mask;
         }
         let mut mask = BitSet::new_empty(self.n);
-        key_mask(
+        name_mask(
             self.doc,
             &self.doc.attrs.name_start,
             &self.doc.attrs.name_len,
