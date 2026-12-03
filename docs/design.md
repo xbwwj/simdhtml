@@ -2,13 +2,13 @@
 
 ## No newtype for id
 
-Newtype has been a common pattern for Rust, but not suitable for this project.
-We use type alias instead of new tyoe for ids.
+Newtype is not suitable for this project. We use type alias instead for ids.
 
 ```rust
 type NodeId = u32;
 
 // instead of newtype
+
 // #[repr(transparent)]
 // struct NodeId(u32);
 ```
