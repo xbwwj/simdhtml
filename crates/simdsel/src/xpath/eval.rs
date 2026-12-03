@@ -509,8 +509,7 @@ impl Evaluator<'_, '_> {
                             matched_attribute |= hit;
                             hit
                         } else {
-                            node.kind() == RefKind::Element
-                                && name_eq(node.name(self.doc), name)
+                            node.kind() == RefKind::Element && name_eq(node.name(self.doc), name)
                         }
                     })
                     .collect()
