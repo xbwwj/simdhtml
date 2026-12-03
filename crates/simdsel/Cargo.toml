@@ -16,3 +16,6 @@ categories = ["parsing", "web-programming"]
 rustc-hash = { workspace = true }
 simdhtml = { workspace = true }
 thiserror = { workspace = true }
+
+[package.metadata.docs.rs]
+cargo-args = ["-Zunstable-options", "-Zrustdoc-scrape-examples"]
