@@ -1,4 +1,7 @@
-//! The parsed HTML document and its shared query state.
+//! Document handles and shared state for CSS and XPath queries.
+//!
+//! A `Document` wraps a parsed `simdhtml` document and shares its query
+//! cache and mutation state across cloned handles, nodes, and selections.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,18 +17,18 @@ use crate::projection::{Count, Projection};
 use crate::selection::{Node, Selection};
 use crate::xpath::value::NodeRef;
 
-/// Deletion-only mutation state shared by every selection derived from one
-/// document.
+/// Tracks logical subtree removals without modifying the parsed document.
 ///
-/// `detached` marks nodes that are no longer reachable from the document root.
-/// A dropped subtree keeps its preorder ids and `subtree_end`, so queries can
-/// filter it with one bitset and no tape rebuild.
+/// The state is shared by all handles and selections derived from the same
+/// document. Removed nodes retain their original preorder IDs and subtree
+/// ranges; queries exclude them through a bitset instead of rebuilding the
+/// document's node tables.
 #[derive(Clone, Debug)]
 pub(crate) struct MutationState {
     detached: Option<BitSet>,
-    roots: Vec<u32>,
-    root_mask: Option<BitSet>,
-    len: usize,
+    detached_roots: Vec<u32>,
+    detached_root_mask: Option<BitSet>,
+    node_count: usize,
     epoch: u64,
 }
 
@@ -33,9 +36,9 @@ impl MutationState {
     fn new(n: usize) -> Self {
         Self {
             detached: None,
-            roots: Vec::new(),
-            root_mask: None,
-            len: n,
+            detached_roots: Vec::new(),
+            detached_root_mask: None,
+            node_count: n,
             epoch: 0,
         }
     }
@@ -57,23 +60,23 @@ impl MutationState {
     }
 
     pub(crate) fn roots(&self) -> &[u32] {
-        &self.roots
+        &self.detached_roots
     }
 
     pub(crate) fn root_mask(&self) -> Option<&BitSet> {
-        self.root_mask.as_ref()
+        self.detached_root_mask.as_ref()
     }
 
     pub(crate) fn mark_subtree(&mut self, root: u32, end: u32) {
         let detached = self
             .detached
-            .get_or_insert_with(|| BitSet::new_empty(self.len));
+            .get_or_insert_with(|| BitSet::new_empty(self.node_count));
         for index in root..end {
             detached.insert(index as usize);
         }
-        self.roots.push(root);
-        self.root_mask
-            .get_or_insert_with(|| BitSet::new_empty(self.len))
+        self.detached_roots.push(root);
+        self.detached_root_mask
+            .get_or_insert_with(|| BitSet::new_empty(self.node_count))
             .insert(root as usize);
         self.epoch += 1;
     }
@@ -82,20 +85,28 @@ impl MutationState {
 #[derive(Debug)]
 struct DocumentInner<'a> {
     raw: RawDocument<'a>,
-    cache: QueryCache,
+    query_cache: QueryCache,
     mutation: RefCell<MutationState>,
 }
 
-/// A parsed HTML document plus the shared query cache and deletion state.
+/// A handle to a parsed HTML document.
 ///
-/// Cloning a `Document` is cheap and shares the parse. Queries are run with
-/// [`Select`](crate::Select); [`Selection`] and [`Node`] are views rooted in the
-/// document.
+/// The document wraps a [`simdhtml`] document and maintains shared query
+/// cache and mutation state. Cloning a `Document` creates another handle to
+/// the same underlying document; it does not copy the parsed data.
 ///
-/// Input is either raw bytes ([`parse`](Document::parse), charset sniffed) or
-/// already decoded UTF-8 text ([`parse_text`](Document::parse_text), no
-/// sniffing). The `_owned` variants take the buffer over and yield a `'static`
-/// document.
+/// CSS and XPath queries produce [`Selection`]s, while [`Node`] provides
+/// access to individual nodes. All handles derived from a document share
+/// its mutation state.
+///
+/// # Parsing
+///
+/// [`parse`](Self::parse) accepts raw HTML bytes and performs character
+/// encoding detection. [`parse_text`](Self::parse_text) accepts text that
+/// has already been decoded as UTF-8.
+///
+/// The owned parsing methods take ownership of the input buffer and return
+/// a document with a `'static` lifetime.
 #[derive(Clone, Debug)]
 pub struct Document<'a> {
     inner: Rc<DocumentInner<'a>>,
@@ -108,7 +119,7 @@ impl<'a> Document<'a> {
         Self {
             inner: Rc::new(DocumentInner {
                 raw,
-                cache: QueryCache::root(),
+                query_cache: QueryCache::root(),
                 mutation: RefCell::new(MutationState::new(len)),
             }),
         }
@@ -163,7 +174,7 @@ impl<'a> Document<'a> {
     }
 
     /// The underlying simdhtml document.
-    pub fn raw(&self) -> &RawDocument<'a> {
+    pub fn as_raw(&self) -> &RawDocument<'a> {
         &self.inner.raw
     }
 
@@ -182,12 +193,16 @@ impl<'a> Document<'a> {
         self.node(NodeRef::document())
     }
 
-    /// An empty selection sharing this document.
+    /// Creates an empty selection associated with this document.
+    ///
+    /// The selection retains the document handle and can be used as the
+    /// starting point for subsequent selection operations.
     pub fn empty_selection(&self) -> Selection<'a> {
         Selection::empty(self.clone())
     }
 
-    /// Evaluate a CSS selector and project the result.
+    /// Evaluates a CSS selector and converts its matches into the requested
+    /// result type.
     pub fn css_as<'b, P: Projection>(&'b self, query: &str) -> Result<P::Output<'b>> {
         let parsed = crate::select::compiled(query)?;
         let roots = [simdhtml::document::ROOT];
@@ -201,13 +216,15 @@ impl<'a> Document<'a> {
                     mutation.detached_mask().expect("active mutation").clone(),
                 )
             };
-            return select_as_within_cache::<P>(self.raw(), &parsed, &roots, &cache);
+            return select_as_within_cache::<P>(self.as_raw(), &parsed, &roots, &cache);
         }
         drop(mutation);
-        select_as_within_cache::<P>(self.raw(), &parsed, &roots, self.cache())
+        select_as_within_cache::<P>(self.as_raw(), &parsed, &roots, self.cache())
     }
 
-    /// Count CSS matches without materializing records.
+    /// Returns the number of nodes matching a CSS selector.
+    ///
+    /// Avoids materializing selection records when the document has not been mutated.
     pub fn css_count(&self, query: &str) -> Result<usize> {
         if self.mutation().is_active() {
             return Ok(crate::select::Select::css(self, query)?.len());
@@ -216,7 +233,7 @@ impl<'a> Document<'a> {
     }
 
     pub(crate) fn cache(&self) -> &QueryCache {
-        &self.inner.cache
+        &self.inner.query_cache
     }
 
     pub(crate) fn mutation(&self) -> std::cell::Ref<'_, MutationState> {

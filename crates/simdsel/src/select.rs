@@ -36,7 +36,7 @@ impl<'a> Select<'a> for Document<'a> {
 
     fn xpath(&self, expr: &str) -> Result<Selection<'a>> {
         let path = XPath::new(expr)?;
-        let value = path.eval(self.raw())?;
+        let value = path.eval(self.as_raw())?;
         Ok(Selection::from_value(self.clone(), value))
     }
 }

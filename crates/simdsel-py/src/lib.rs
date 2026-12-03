@@ -141,7 +141,7 @@ impl PyNode {
         match &self.item {
             Item::Text(_) => "text",
             Item::Node(node) => {
-                let raw = node.document().raw();
+                let raw = node.document().as_raw();
                 match raw.node(node.node_id()).kind() {
                     NodeKind::Document => "document",
                     NodeKind::Element => "element",

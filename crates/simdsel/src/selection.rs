@@ -72,7 +72,7 @@ impl<'a> Selection<'a> {
 
     /// The underlying simdhtml document.
     pub fn raw(&self) -> &RawDocument<'a> {
-        self.doc.raw()
+        self.doc.as_raw()
     }
 
     /// The result nodes, in document order.
@@ -374,15 +374,15 @@ impl<'a> Node<'a> {
     pub fn name(&self) -> Option<Cow<'_, str>> {
         (self.node.kind() == RefKind::Element).then(|| {
             self.doc
-                .raw()
-                .tag_name_lower(self.doc.raw().node(self.node.node_id()).tag_token())
+                .as_raw()
+                .tag_name_lower(self.doc.as_raw().node(self.node.node_id()).tag_token())
         })
     }
 
     /// Attributes as ordered `(name, value)` pairs.
     pub fn attrs(&self) -> Vec<(String, String)> {
         if self.node.kind() == RefKind::Element {
-            node_attrib(self.doc.raw(), self.node.node_id())
+            node_attrib(self.doc.as_raw(), self.node.node_id())
         } else {
             Vec::new()
         }
@@ -393,8 +393,8 @@ impl<'a> Node<'a> {
         if self.node.kind() != RefKind::Element {
             return None;
         }
-        let attr = dom::find_attribute(self.doc.raw(), self.node.node_id(), name)?;
-        Some(dom::attribute_value(self.doc.raw(), attr))
+        let attr = dom::find_attribute(self.doc.as_raw(), self.node.node_id(), name)?;
+        Some(dom::attribute_value(self.doc.as_raw(), attr))
     }
 
     /// The node's own text: text nodes and attributes return their value;
@@ -418,15 +418,15 @@ impl<'a> Node<'a> {
         if self.doc.mutation().is_detached(self.node.node_id()) {
             return None;
         }
-        let parent = self.doc.raw().node(self.node.node_id()).parent();
+        let parent = self.doc.as_raw().node(self.node.node_id()).parent();
         (parent != NONE && parent != ROOT)
             .then(|| Node::new(self.doc.clone(), NodeRef::element(parent)))
     }
 
     /// First child node.
     pub fn first_child(&self) -> Option<Node<'a>> {
-        let child = self.doc.raw().node(self.node.node_id()).first_child();
-        (child != NONE).then(|| Node::new(self.doc.clone(), node_ref_of(self.doc.raw(), child)))
+        let child = self.doc.as_raw().node(self.node.node_id()).first_child();
+        (child != NONE).then(|| Node::new(self.doc.clone(), node_ref_of(self.doc.as_raw(), child)))
     }
 
     /// Next sibling node.
@@ -434,13 +434,13 @@ impl<'a> Node<'a> {
         if self.doc.mutation().is_detached(self.node.node_id()) {
             return None;
         }
-        let next = self.doc.raw().node(self.node.node_id()).next_sibling();
-        (next != NONE).then(|| Node::new(self.doc.clone(), node_ref_of(self.doc.raw(), next)))
+        let next = self.doc.as_raw().node(self.node.node_id()).next_sibling();
+        (next != NONE).then(|| Node::new(self.doc.clone(), node_ref_of(self.doc.as_raw(), next)))
     }
 
     /// Direct children in document order.
     pub fn children(&self) -> Vec<Node<'a>> {
-        let raw = self.doc.raw();
+        let raw = self.doc.as_raw();
         let mut out = Vec::new();
         let mut child = raw.node(self.node.node_id()).first_child();
         while child != NONE {
@@ -492,12 +492,12 @@ fn node_value<'a>(raw: &'a RawDocument<'_>, node: NodeRef) -> Cow<'a, str> {
 fn node_text<'a>(doc: &'a Document<'_>, node: NodeRef) -> Cow<'a, str> {
     match node.kind() {
         RefKind::Element => Cow::Owned(text_content(doc, node.node_id())),
-        RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(doc.raw()),
+        RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(doc.as_raw()),
     }
 }
 
 fn text_content(doc: &Document<'_>, node: u32) -> String {
-    let raw = doc.raw();
+    let raw = doc.as_raw();
     let mutation = doc.mutation();
     if !mutation.is_active() {
         return dom::text_content(raw, node);
@@ -521,9 +521,9 @@ fn text_content(doc: &Document<'_>, node: u32) -> String {
 
 fn node_html(doc: &Document<'_>, node: NodeRef) -> String {
     if node.kind() != RefKind::Element && node.kind() != RefKind::Document {
-        return node.string_value(doc.raw()).into_owned();
+        return node.string_value(doc.as_raw()).into_owned();
     }
-    let raw = doc.raw();
+    let raw = doc.as_raw();
     let (start, end, subtree_end) = if node.kind() == RefKind::Document {
         (0, raw.input.len() as u32, raw.nodes.len() as u32)
     } else {
@@ -594,7 +594,7 @@ pub(crate) fn select_records(
     roots: &[u32],
     parsed: &SelectorList,
 ) -> Result<Vec<MatchRecord>> {
-    let raw = doc.raw();
+    let raw = doc.as_raw();
     let mutation = doc.mutation();
     let active = mutation.is_active();
     let scope_detached = roots.iter().any(|&root| mutation.is_detached(root));
