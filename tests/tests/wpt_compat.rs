@@ -337,7 +337,7 @@ fn normalize(node: TNode) -> TNode {
 fn attr_value<'a>(doc: &'a Document<'_>, attr: u32) -> std::borrow::Cow<'a, str> {
     let start = doc.attrs.value_start[attr as usize] as usize;
     let end = start + doc.attrs.value_len[attr as usize] as usize;
-    let raw = std::str::from_utf8(&doc.input[start..end]).expect("valid utf-8");
+    let raw = &doc.input[start..end];
     normalize_newlines(replace_nulls(decode_character_references(raw, true)))
 }
 
@@ -443,7 +443,7 @@ fn simdhtml_node(doc: &Document, id: u32) -> TNode {
         NodeKind::Text => TNode::Text(doc.text(id).into_owned()),
         NodeKind::Comment => {
             let span = node.span();
-            let input: &[u8] = &doc.input;
+            let input: &[u8] = doc.input.as_bytes();
             let text = |r: core::ops::Range<u32>| {
                 let raw = std::str::from_utf8(&input[r.start as usize..r.end as usize])
                     .expect("valid utf-8");

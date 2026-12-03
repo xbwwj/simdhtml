@@ -495,15 +495,8 @@ fn node_ref_of(raw: &RawDocument<'_>, id: u32) -> NodeRef {
 
 fn node_value<'a>(raw: &'a RawDocument<'_>, node: NodeRef) -> Cow<'a, str> {
     match node.kind() {
-        RefKind::Element => Cow::Borrowed(
-            std::str::from_utf8(dom::outer_html(raw, node.node_id()))
-                .expect("Document input is valid UTF-8"),
-        ),
+        RefKind::Element | RefKind::Comment => Cow::Borrowed(dom::outer_html(raw, node.node_id())),
         RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(raw),
-        RefKind::Comment => Cow::Borrowed(
-            std::str::from_utf8(dom::outer_html(raw, node.node_id()))
-                .expect("Document input is valid UTF-8"),
-        ),
     }
 }
 
@@ -544,9 +537,7 @@ fn node_html(doc: &Document<'_>, node: NodeRef) -> String {
         let raw = doc.as_raw();
         let current = raw.node(node.node_id());
         let span = current.span();
-        return std::str::from_utf8(&raw.input[span.start as usize..current.outer_end() as usize])
-            .expect("Document input is valid UTF-8")
-            .to_owned();
+        return raw.input[span.start as usize..current.outer_end() as usize].to_owned();
     }
     if node.kind() != RefKind::Element && node.kind() != RefKind::Document {
         return node.string_value(doc.as_raw()).into_owned();
@@ -587,16 +578,16 @@ fn node_html(doc: &Document<'_>, node: NodeRef) -> String {
         }
         merged.push(range);
     }
-    let mut out = Vec::with_capacity((end - start) as usize);
+    let mut out = String::with_capacity((end - start) as usize);
     let mut cursor = start as usize;
     for range in merged {
         if range.start > cursor {
-            out.extend_from_slice(&raw.input[cursor..range.start]);
+            out.push_str(&raw.input[cursor..range.start]);
         }
         cursor = cursor.max(range.end);
     }
-    out.extend_from_slice(&raw.input[cursor..end as usize]);
-    String::from_utf8(out).expect("Document input is valid UTF-8")
+    out.push_str(&raw.input[cursor..end as usize]);
+    out
 }
 
 fn node_attrib(raw: &RawDocument<'_>, id: u32) -> Vec<(String, String)> {
@@ -604,13 +595,10 @@ fn node_attrib(raw: &RawDocument<'_>, id: u32) -> Vec<(String, String)> {
     let mut seen: Vec<String> = Vec::new();
     for attr in dom::attribute_range(raw, id) {
         let name = dom::attribute_name(raw, attr);
-        if seen
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(std::str::from_utf8(name).unwrap_or("")))
-        {
+        if seen.iter().any(|s| s.eq_ignore_ascii_case(name)) {
             continue;
         }
-        let name = String::from_utf8_lossy(name).to_ascii_lowercase();
+        let name = name.to_ascii_lowercase();
         seen.push(name.clone());
         out.push((name, dom::attribute_value(raw, attr).into_owned()));
     }

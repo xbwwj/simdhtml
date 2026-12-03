@@ -119,7 +119,7 @@ impl Document<'static> {
 /// decoders need.
 fn decode_text(input: &str) -> encoding::Decoded<'_> {
     encoding::Decoded {
-        bytes: Cow::Borrowed(input.strip_prefix('\u{FEFF}').unwrap_or(input).as_bytes()),
+        text: Cow::Borrowed(input.strip_prefix('\u{FEFF}').unwrap_or(input)),
         encoding: encoding_rs::UTF_8,
         errors: false,
     }
@@ -130,16 +130,16 @@ fn decode_text_owned(mut input: String) -> encoding::Decoded<'static> {
         input.drain(..'\u{FEFF}'.len_utf8());
     }
     encoding::Decoded {
-        bytes: Cow::Owned(input.into_bytes()),
+        text: Cow::Owned(input),
         encoding: encoding_rs::UTF_8,
         errors: false,
     }
 }
 
 fn parse_inner(decoded: encoding::Decoded<'_>, repair: RepairMode) -> Result<Document<'_>> {
-    let index = scanner::scan(&decoded.bytes)?;
-    let tokens = tokenizer::tokenize(&decoded.bytes, &index);
-    let mut doc = tree_builder::build_with(decoded.bytes, &index, tokens, repair);
+    let index = scanner::scan(decoded.text.as_bytes())?;
+    let tokens = tokenizer::tokenize(decoded.text.as_bytes(), &index);
+    let mut doc = tree_builder::build_with(decoded.text, &index, tokens, repair);
 
     doc.encoding = decoded.encoding;
     doc.had_encoding_errors = decoded.errors;
@@ -171,10 +171,10 @@ mod tests {
     fn outer<'a>(doc: &'a Document<'_>, id: u32) -> &'a [u8] {
         let node = doc.node(id);
         match node.kind() {
-            NodeKind::Document => &doc.input,
+            NodeKind::Document => doc.input.as_bytes(),
             NodeKind::Element | NodeKind::Text | NodeKind::Comment => {
                 let span = node.span();
-                &doc.input[span.start as usize..node.outer_end() as usize]
+                &doc.input.as_bytes()[span.start as usize..node.outer_end() as usize]
             }
         }
     }
@@ -266,7 +266,7 @@ mod tests {
         let value = |a: u32| {
             let start = d.attrs.value_start[a as usize] as usize;
             let end = start + d.attrs.value_len[a as usize] as usize;
-            let raw = std::str::from_utf8(&d.input[start..end]).unwrap();
+            let raw = &d.input[start..end];
             decode_character_references(raw, true).into_owned()
         };
         assert_eq!(value(range.start), "/x?a=1&b=2");
@@ -288,7 +288,7 @@ mod tests {
         };
         let first = range
             .clone()
-            .find(|&a| name(a).eq_ignore_ascii_case(b"href"))
+            .find(|&a| name(a).eq_ignore_ascii_case("href"))
             .expect("href");
         assert_eq!(first, range.start);
     }
@@ -371,11 +371,11 @@ mod tests {
     #[test]
     fn str_input_drops_a_leading_bom() {
         let d = Document::parse_str_with("\u{FEFF}<p>hi</p>", RepairMode::Spec).unwrap();
-        assert_eq!(d.input.as_ref(), b"<p>hi</p>");
+        assert_eq!(d.input.as_ref(), "<p>hi</p>");
         assert_eq!(text_content(&d, 4), "hi");
 
         let owned = Document::parse_string("\u{FEFF}<p>hi</p>".to_owned()).unwrap();
-        assert_eq!(owned.input.as_ref(), b"<p>hi</p>");
+        assert_eq!(owned.input.as_ref(), "<p>hi</p>");
         assert_eq!(owned.encoding, encoding_rs::UTF_8);
     }
 }

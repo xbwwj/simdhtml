@@ -480,11 +480,7 @@ impl Evaluator<'_, '_> {
                         if attribute_axis {
                             // HTML keeps the first of duplicate attributes.
                             node.kind() == RefKind::Attribute && {
-                                let name = std::str::from_utf8(attribute_name(
-                                    self.doc,
-                                    node.attr_index().unwrap(),
-                                ))
-                                .expect("Document input is valid UTF-8");
+                                let name = attribute_name(self.doc, node.attr_index().unwrap());
                                 let first =
                                     !seen.iter().any(|other| other.eq_ignore_ascii_case(name));
                                 if first {
@@ -514,7 +510,7 @@ impl Evaluator<'_, '_> {
                             hit
                         } else {
                             node.kind() == RefKind::Element
-                                && name_eq(node.name(self.doc).as_bytes(), name)
+                                && name_eq(node.name(self.doc), name)
                         }
                     })
                     .collect()
@@ -943,8 +939,8 @@ fn sorted(mut nodes: Vec<NodeRef>) -> Vec<NodeRef> {
 
 /// ASCII-case-insensitive name comparison, since HTML tag and attribute names
 /// are case-insensitive but the DOM keeps the author's spelling.
-pub(super) fn name_eq(candidate: &[u8], name: &str) -> bool {
-    candidate.len() == name.len() && candidate.eq_ignore_ascii_case(name.as_bytes())
+pub(super) fn name_eq(candidate: &str, name: &str) -> bool {
+    candidate.len() == name.len() && candidate.eq_ignore_ascii_case(name)
 }
 
 fn string_eq(left: &str, right: &str, op: BinOp) -> bool {

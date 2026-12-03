@@ -1,18 +1,17 @@
 use std::borrow::Cow;
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
+use thiserror::Error;
 
 /// We prescan the first 1024 bytes to deterine the encoding as recommended
 /// by the HTML standard.
 const PRESCAN_LEN: usize = 1024;
 
-const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
-
 /// Result of [`decode`] or [`decode_with`].
 #[derive(Debug)]
 pub struct Decoded<'a> {
-    /// UTF-8 bytes: the caller's buffer (no copy) or the transcoded text.
-    pub bytes: Cow<'a, [u8]>,
+    /// UTF-8 text: the caller's buffer (no copy) or the transcoded text.
+    pub text: Cow<'a, str>,
     pub encoding: &'static Encoding,
     /// Whether the input held byte sequences invalid in `encoding`.
     pub errors: bool,
@@ -21,6 +20,19 @@ pub struct Decoded<'a> {
 /// Decodes `input` to UTF-8, sniffing the charset and consuming a leading byte
 /// order mark.
 pub fn decode(input: &[u8]) -> Decoded<'_> {
+    decode_inner(input, None)
+}
+
+/// Decodes `input` as `encoding`, skipping the prescan.  This is the transport
+/// level of the algorithm: it outranks `<meta charset>`, but a byte order mark
+/// still wins.
+pub fn decode_with<'a>(input: &'a [u8], encoding: &'static Encoding) -> Decoded<'a> {
+    decode_inner(input, Some(encoding))
+}
+
+/// Shared body of [`decode`] and [`decode_with`].  `declared` is the transport
+/// label, which outranks the `<meta>` prescan.
+fn decode_inner<'a>(input: &'a [u8], declared: Option<&'static Encoding>) -> Decoded<'a> {
     if let Some((encoding, bom_len)) = Encoding::for_bom(input) {
         let body = &input[bom_len..];
         // A UTF-8 BOM is common: strip it and keep the zero-copy path.
@@ -29,61 +41,20 @@ pub fn decode(input: &[u8]) -> Decoded<'_> {
         {
             return decoded;
         }
-        let (bytes, actual, errors) = transcode(body, encoding);
-        return Decoded {
-            bytes,
-            encoding: actual,
-            errors,
-        };
+        return transcode(body, encoding);
     }
 
-    let declared = prescan_meta(input);
+    let declared = declared.or_else(|| prescan_meta(input));
     if let Some(encoding) = declared
         && encoding != UTF_8
     {
-        let (bytes, actual, errors) = transcode(input, encoding);
-        return Decoded {
-            bytes,
-            encoding: actual,
-            errors,
-        };
+        return transcode(input, encoding);
     }
 
-    // Validate once: valid UTF-8 stays zero-copy, invalid bytes are decoded the
-    // way a browser would.
-    if let Some(decoded) = borrow_utf8(input) {
-        return decoded;
-    }
-
-    let encoding = declared.unwrap_or(WINDOWS_1252);
-    let (bytes, actual, errors) = transcode(input, encoding);
-    Decoded {
-        bytes,
-        encoding: actual,
-        errors,
-    }
-}
-
-/// Decodes `input` as `encoding`, skipping the prescan.  This is the transport
-/// level of the algorithm: it outranks `<meta charset>`, but a byte order mark
-/// still wins.
-pub fn decode_with<'a>(input: &'a [u8], encoding: &'static Encoding) -> Decoded<'a> {
-    if Encoding::for_bom(input).is_some() {
-        return decode(input);
-    }
-
-    if encoding == UTF_8
-        && let Some(decoded) = borrow_utf8(input)
-    {
-        return decoded;
-    }
-
-    let (bytes, actual, errors) = transcode(input, encoding);
-    Decoded {
-        bytes,
-        encoding: actual,
-        errors,
-    }
+    // UTF-8 is attempted first whether it was declared or is merely the default:
+    // valid bytes stay zero-copy, invalid bytes are decoded the way a browser
+    // would.
+    borrow_utf8(input).unwrap_or_else(|| transcode(input, declared.unwrap_or(WINDOWS_1252)))
 }
 
 /// [`decode`] for an owned buffer: the bytes are moved, never copied, and a
@@ -97,25 +68,40 @@ pub fn decode_with_owned(input: Vec<u8>, encoding: &'static Encoding) -> Decoded
     take_ownership(input, |bytes| decode_with(bytes, encoding))
 }
 
+/// Input that is not valid UTF-8, reported by [`decode_utf8`].
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[error("input is not valid UTF-8 (valid up to byte {valid_up_to})")]
+pub struct Utf8Error {
+    valid_up_to: usize,
+}
+
+impl Utf8Error {
+    /// Length of the longest valid prefix of the input.
+    pub const fn valid_up_to(&self) -> usize {
+        self.valid_up_to
+    }
+}
+
 /// Validates `input` as UTF-8, consuming a leading byte order mark.
 ///
 /// Unlike [`decode`], this never transcodes: bytes that are not UTF-8 are an
 /// error.
-pub fn decode_utf8(input: &[u8]) -> Result<Decoded<'_>, simdutf8::compat::Utf8Error> {
-    validate_utf8(input)?;
+pub fn decode_utf8(input: &[u8]) -> Result<Decoded<'_>, Utf8Error> {
+    let text = check_utf8(input)?;
     Ok(Decoded {
-        bytes: Cow::Borrowed(input.strip_prefix(UTF8_BOM).unwrap_or(input)),
+        text: Cow::Borrowed(strip_bom(text)),
         encoding: UTF_8,
         errors: false,
     })
 }
 
 /// [`decode_utf8`] for an owned buffer.
-pub fn decode_utf8_owned(input: Vec<u8>) -> Result<Decoded<'static>, simdutf8::compat::Utf8Error> {
-    validate_utf8(&input)?;
-    Ok(take_ownership(input, |bytes| {
-        decode_utf8(bytes).expect("validated above")
-    }))
+pub fn decode_utf8_owned(input: Vec<u8>) -> Result<Decoded<'static>, Utf8Error> {
+    let skip = {
+        let text = check_utf8(&input)?;
+        text.len() - strip_bom(text).len()
+    };
+    Ok(move_text(input, skip, UTF_8, false))
 }
 
 /// Runs a borrowing decode, then moves the buffer into the result.  A borrowing
@@ -124,32 +110,44 @@ fn take_ownership<F>(input: Vec<u8>, decode: F) -> Decoded<'static>
 where
     F: for<'a> FnOnce(&'a [u8]) -> Decoded<'a>,
 {
-    let (keep, encoding, errors) = {
-        match decode(&input) {
-            Decoded {
-                bytes: Cow::Owned(bytes),
+    let (keep, encoding, errors) = match decode(&input) {
+        Decoded {
+            text: Cow::Owned(text),
+            encoding,
+            errors,
+        } => {
+            return Decoded {
+                text: Cow::Owned(text),
                 encoding,
                 errors,
-            } => {
-                return Decoded {
-                    bytes: Cow::Owned(bytes),
-                    encoding,
-                    errors,
-                };
-            }
-            Decoded {
-                bytes: Cow::Borrowed(slice),
-                encoding,
-                errors,
-            } => (slice.len(), encoding, errors),
+            };
         }
+        Decoded {
+            text: Cow::Borrowed(text),
+            encoding,
+            errors,
+        } => (text.len(), encoding, errors),
     };
 
-    let mut bytes = input;
-    let skip = bytes.len() - keep;
-    bytes.drain(..skip);
+    let skip = input.len() - keep;
+    move_text(input, skip, encoding, errors)
+}
+
+/// Moves `input`, dropping `skip` leading bytes, into the result.
+///
+/// Only a borrow from a validated buffer reaches here, so the bytes are UTF-8
+/// and the dropped prefix is a byte order mark.
+fn move_text(
+    mut input: Vec<u8>,
+    skip: usize,
+    encoding: &'static Encoding,
+    errors: bool,
+) -> Decoded<'static> {
+    input.drain(..skip);
+    // SAFETY: callers validated `input` as UTF-8 and only drop an ASCII prefix.
+    let text = unsafe { String::from_utf8_unchecked(input) };
     Decoded {
-        bytes: Cow::Owned(bytes),
+        text: Cow::Owned(text),
         encoding,
         errors,
     }
@@ -169,23 +167,22 @@ pub fn sniff(input: &[u8]) -> &'static Encoding {
 }
 
 fn borrow_utf8(input: &[u8]) -> Option<Decoded<'_>> {
-    simdutf8::compat::from_utf8(input).ok().map(|_| Decoded {
-        bytes: Cow::Borrowed(input),
-        encoding: UTF_8,
-        errors: false,
-    })
+    decode_utf8(input).ok()
 }
 
-fn transcode<'a>(
-    input: &'a [u8],
-    encoding: &'static Encoding,
-) -> (Cow<'a, [u8]>, &'static Encoding, bool) {
-    let (text, actual, errors) = encoding.decode(input);
-    let bytes = match text {
-        Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
-        Cow::Owned(text) => Cow::Owned(text.into_bytes()),
-    };
-    (bytes, actual, errors)
+fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{FEFF}').unwrap_or(text)
+}
+
+/// Decodes `input`, which must not start with a byte order mark.
+fn transcode<'a>(input: &'a [u8], encoding: &'static Encoding) -> Decoded<'a> {
+    debug_assert!(Encoding::for_bom(input).is_none());
+    let (text, errors) = encoding.decode_without_bom_handling(input);
+    Decoded {
+        text,
+        encoding,
+        errors,
+    }
 }
 
 /// The `<meta>` prescan, in the order the specification checks labels.
@@ -261,9 +258,11 @@ fn find_ignore_ascii_case(haystack: &[u8], needle: &[u8], from: usize) -> Option
     (from..=last).find(|&at| haystack[at..at + needle.len()].eq_ignore_ascii_case(needle))
 }
 
-/// Validates `bytes` as UTF-8.
-pub(crate) fn validate_utf8(bytes: &[u8]) -> Result<(), simdutf8::compat::Utf8Error> {
-    simdutf8::compat::from_utf8(bytes).map(|_| ())
+/// Validates `input` as UTF-8.
+fn check_utf8(input: &[u8]) -> Result<&str, Utf8Error> {
+    simdutf8::compat::from_utf8(input).map_err(|error| Utf8Error {
+        valid_up_to: error.valid_up_to(),
+    })
 }
 
 #[cfg(test)]
@@ -276,8 +275,8 @@ mod tests {
         let decoded = decode(input);
         assert_eq!(decoded.encoding, UTF_8);
         assert!(!decoded.errors);
-        assert!(matches!(decoded.bytes, Cow::Borrowed(_)));
-        assert_eq!(&decoded.bytes[..], input);
+        assert!(matches!(decoded.text, Cow::Borrowed(_)));
+        assert_eq!(&*decoded.text, "<p>naïve</p>");
     }
 
     #[test]
@@ -286,8 +285,8 @@ mod tests {
         input.extend_from_slice(b"<p>x</p>");
         let decoded = decode_owned(input);
         assert_eq!(decoded.encoding, UTF_8);
-        assert!(matches!(decoded.bytes, Cow::Owned(_)));
-        assert_eq!(&decoded.bytes[..], b"<p>x</p>");
+        assert!(matches!(decoded.text, Cow::Owned(_)));
+        assert_eq!(&*decoded.text, "<p>x</p>");
     }
 
     #[test]
@@ -296,7 +295,25 @@ mod tests {
         input.extend_from_slice(b"<p>x</p>");
         let decoded = decode(&input);
         assert_eq!(decoded.encoding, UTF_8);
-        assert_eq!(&decoded.bytes[..], b"<p>x</p>");
+        assert_eq!(&*decoded.text, "<p>x</p>");
+    }
+
+    #[test]
+    fn utf8_mode_strips_the_bom_and_rejects_invalid_bytes() {
+        let mut input = vec![0xEF, 0xBB, 0xBF];
+        input.extend_from_slice(b"<p>na\xc3\xafve</p>");
+        let decoded = decode_utf8(&input).unwrap();
+        assert!(matches!(decoded.text, Cow::Borrowed(_)));
+        assert_eq!(&*decoded.text, "<p>naïve</p>");
+
+        let decoded = decode_utf8_owned(input).unwrap();
+        assert!(matches!(decoded.text, Cow::Owned(_)));
+        assert_eq!(&*decoded.text, "<p>naïve</p>");
+
+        let error = decode_utf8(b"<p>caf\xe9</p>").unwrap_err();
+        assert_eq!(error.valid_up_to(), 6);
+        let error = decode_utf8_owned(b"<p>caf\xe9</p>".to_vec()).unwrap_err();
+        assert_eq!(error.valid_up_to(), 6);
     }
 
     #[test]
@@ -308,10 +325,7 @@ mod tests {
         assert_eq!(decoded.encoding, WINDOWS_1252);
         // The declaration wins even though the bytes are UTF-8, so "\xc3\xa9"
         // is two windows-1252 characters, exactly like in a browser.
-        assert_eq!(
-            std::str::from_utf8(&decoded.bytes).unwrap(),
-            "<meta charset=windows-1252><p>cafÃ©</p>"
-        );
+        assert_eq!(&*decoded.text, "<meta charset=windows-1252><p>cafÃ©</p>");
     }
 
     #[test]
@@ -323,7 +337,7 @@ mod tests {
         );
         assert_eq!(decoded.encoding, Encoding::for_label(b"gbk").unwrap());
         assert_eq!(
-            std::str::from_utf8(&decoded.bytes).unwrap(),
+            &*decoded.text,
             "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=gbk\"><p>中</p>"
         );
     }
@@ -333,7 +347,7 @@ mod tests {
         let decoded = decode(b"<p>caf\xe9</p>");
         assert_eq!(decoded.encoding, WINDOWS_1252);
         assert!(!decoded.errors);
-        assert_eq!(std::str::from_utf8(&decoded.bytes).unwrap(), "<p>café</p>");
+        assert_eq!(&*decoded.text, "<p>café</p>");
     }
 
     #[test]
@@ -341,10 +355,7 @@ mod tests {
         let decoded = decode(b"<meta charset=utf-8><p>caf\xe9</p>");
         assert_eq!(decoded.encoding, UTF_8);
         assert!(decoded.errors);
-        assert_eq!(
-            std::str::from_utf8(&decoded.bytes).unwrap(),
-            "<meta charset=utf-8><p>caf\u{fffd}</p>"
-        );
+        assert_eq!(&*decoded.text, "<meta charset=utf-8><p>caf\u{fffd}</p>");
     }
 
     #[test]
@@ -355,7 +366,7 @@ mod tests {
         }
         let decoded = decode(&input);
         assert_eq!(decoded.encoding, UTF_16LE);
-        assert_eq!(&decoded.bytes[..], b"<p>x</p>");
+        assert_eq!(&*decoded.text, "<p>x</p>");
     }
 
     #[test]
@@ -398,10 +409,7 @@ mod tests {
         let input = b"<meta charset=utf-8><p>caf\xc3\xa9</p>";
         let decoded = decode_with(input, WINDOWS_1252);
         assert_eq!(decoded.encoding, WINDOWS_1252);
-        assert_eq!(
-            std::str::from_utf8(&decoded.bytes).unwrap(),
-            "<meta charset=utf-8><p>cafÃ©</p>"
-        );
+        assert_eq!(&*decoded.text, "<meta charset=utf-8><p>cafÃ©</p>");
     }
 
     #[test]
@@ -410,8 +418,8 @@ mod tests {
         let decoded = decode_with(input, UTF_8);
         assert_eq!(decoded.encoding, UTF_8);
         assert!(!decoded.errors);
-        assert!(matches!(decoded.bytes, Cow::Borrowed(_)));
-        assert_eq!(&decoded.bytes[..], input);
+        assert!(matches!(decoded.text, Cow::Borrowed(_)));
+        assert_eq!(&*decoded.text, "<p>naïve</p>");
     }
 
     #[test]
@@ -419,10 +427,7 @@ mod tests {
         let decoded = decode_with(b"<p>caf\xe9</p>", UTF_8);
         assert_eq!(decoded.encoding, UTF_8);
         assert!(decoded.errors);
-        assert_eq!(
-            std::str::from_utf8(&decoded.bytes).unwrap(),
-            "<p>caf\u{fffd}</p>"
-        );
+        assert_eq!(&*decoded.text, "<p>caf\u{fffd}</p>");
     }
 
     #[test]
@@ -432,7 +437,7 @@ mod tests {
         input.extend_from_slice(b"<p>na\xc3\xafve</p>");
         let decoded = decode_with(&input, WINDOWS_1252);
         assert_eq!(decoded.encoding, UTF_8);
-        assert_eq!(&decoded.bytes[..], b"<p>na\xc3\xafve</p>");
+        assert_eq!(&*decoded.text, "<p>naïve</p>");
     }
 
     #[test]

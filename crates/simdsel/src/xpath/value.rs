@@ -117,11 +117,8 @@ impl NodeRef {
             // A comment's string-value is its data, without the delimiters.
             RefKind::Comment => {
                 let span = doc.node(self.id).span();
-                let data = simdhtml::token_data::comment_data(&doc.input, span);
-                Cow::Borrowed(
-                    std::str::from_utf8(&doc.input[data.start as usize..data.end as usize])
-                        .expect("Document input is valid UTF-8"),
-                )
+                let data = simdhtml::token_data::comment_data(doc.input.as_bytes(), span);
+                Cow::Borrowed(&doc.input[data.start as usize..data.end as usize])
             }
             // The root node's string-value is that of its element child: text
             // before/after the root element is not in the XPath data model.
@@ -144,8 +141,7 @@ impl NodeRef {
                 let tag = doc.node(self.id).tag_token();
                 if tag == NONE { "" } else { doc.tag_name(tag) }
             }
-            RefKind::Attribute => std::str::from_utf8(attribute_name(doc, self.attr))
-                .expect("Document input is valid UTF-8"),
+            RefKind::Attribute => attribute_name(doc, self.attr),
             _ => "",
         }
     }

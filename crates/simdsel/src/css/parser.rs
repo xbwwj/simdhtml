@@ -1,8 +1,8 @@
 use crate::error::{CssError, Error, Result};
 
 use super::ast::{
-    AttrOp, AttrPred, Combinator, Complex, Compound, Pseudo, PseudoElement, RelativeSelector,
-    SelectorList,
+    AttrOp, AttrPred, Combinator, ComplexSelector, CompoundSelector, PseudoClass, PseudoElement,
+    RelativeSelector, SelectorList,
 };
 
 /// Parses a CSS selector list.
@@ -78,7 +78,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_list(&mut self, in_paren: bool) -> Result<Vec<Complex>, CssError> {
+    fn parse_list(&mut self, in_paren: bool) -> Result<Vec<ComplexSelector>, CssError> {
         let mut out = Vec::new();
         loop {
             self.skip_ws();
@@ -97,7 +97,7 @@ impl<'a> Parser<'a> {
     ///
     /// Whitespace is a descendant combinator unless followed by an explicit
     /// `>`, `+` or `~`; a pseudo-element must be the final component.
-    fn parse_complex(&mut self, in_paren: bool) -> Result<Complex, CssError> {
+    fn parse_complex(&mut self, in_paren: bool) -> Result<ComplexSelector, CssError> {
         let mut pseudo = None;
         let mut compounds = vec![self.parse_compound(&mut pseudo)?];
         let mut combinators = Vec::new();
@@ -134,10 +134,10 @@ impl<'a> Parser<'a> {
             compounds.push(self.parse_compound(&mut pseudo)?);
         }
 
-        Ok(Complex {
+        Ok(ComplexSelector {
             compounds,
             combinators,
-            pseudo,
+            pseudo_element: pseudo,
         })
     }
 
@@ -145,8 +145,8 @@ impl<'a> Parser<'a> {
     fn parse_compound(
         &mut self,
         pseudo_element: &mut Option<PseudoElement>,
-    ) -> Result<Compound, CssError> {
-        let mut compound = Compound::default();
+    ) -> Result<CompoundSelector, CssError> {
+        let mut compound = CompoundSelector::default();
         self.parse_type_selector(&mut compound)?;
 
         loop {
@@ -162,7 +162,7 @@ impl<'a> Parser<'a> {
                 }
                 Some(b'[') => {
                     self.pos += 1;
-                    compound.attrs.push(self.parse_attr()?);
+                    compound.attributes.push(self.parse_attr()?);
                 }
                 Some(b':') => {
                     if self.input.get(self.pos + 1) == Some(&b':') {
@@ -171,7 +171,7 @@ impl<'a> Parser<'a> {
                         break;
                     }
                     self.pos += 1;
-                    compound.pseudos.push(self.parse_pseudo()?);
+                    compound.pseudos_classes.push(self.parse_pseudo()?);
                 }
                 _ => break,
             }
@@ -181,15 +181,15 @@ impl<'a> Parser<'a> {
             && !compound.universal
             && compound.id.is_none()
             && compound.classes.is_empty()
-            && compound.attrs.is_empty()
-            && compound.pseudos.is_empty()
+            && compound.attributes.is_empty()
+            && compound.pseudos_classes.is_empty()
         {
             // A pseudo-element with no compound in front of it (`::text`,
             // `A ::text`, `A > ::attr(href)`) attaches to an implied universal
             // selector at that position.
             if pseudo_element.is_some() {
                 compound.universal = true;
-                compound.implied_universal = true;
+                compound.implicit_universal = true;
             } else {
                 return Err(self.error("empty compound selector"));
             }
@@ -203,7 +203,7 @@ impl<'a> Parser<'a> {
     /// prefix is accepted and ignored: `*|*`, `*|div`, `|div` and `div` all
     /// select on the local name.  That is strictly more permissive than
     /// cssselect, which resolves prefixes through the XPath namespace map.
-    fn parse_type_selector(&mut self, compound: &mut Compound) -> Result<(), CssError> {
+    fn parse_type_selector(&mut self, compound: &mut CompoundSelector) -> Result<(), CssError> {
         // `|local`: the "no namespace" prefix.
         if self.peek() == Some(b'|') {
             self.pos += 1;
@@ -232,7 +232,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The local part of a namespaced type selector (`prefix|*`, `*|div`).
-    fn parse_local_name(&mut self, compound: &mut Compound) -> Result<(), CssError> {
+    fn parse_local_name(&mut self, compound: &mut CompoundSelector) -> Result<(), CssError> {
         if self.peek() == Some(b'*') {
             self.pos += 1;
             compound.universal = true;
@@ -367,19 +367,19 @@ impl<'a> Parser<'a> {
         Err(self.error("unterminated string"))
     }
 
-    fn parse_pseudo(&mut self) -> Result<Pseudo, CssError> {
+    fn parse_pseudo(&mut self) -> Result<PseudoClass, CssError> {
         let name = self.parse_ident()?.to_ascii_lowercase();
         match name.as_str() {
-            "first-child" => Ok(Pseudo::FirstChild),
-            "last-child" => Ok(Pseudo::LastChild),
-            "only-child" => Ok(Pseudo::OnlyChild),
-            "first-of-type" => Ok(Pseudo::FirstOfType),
-            "last-of-type" => Ok(Pseudo::LastOfType),
-            "only-of-type" => Ok(Pseudo::OnlyOfType),
-            "link" | "any-link" => Ok(Pseudo::Link),
-            "checked" => Ok(Pseudo::Checked),
-            "enabled" => Ok(Pseudo::Enabled),
-            "disabled" => Ok(Pseudo::Disabled),
+            "first-child" => Ok(PseudoClass::FirstChild),
+            "last-child" => Ok(PseudoClass::LastChild),
+            "only-child" => Ok(PseudoClass::OnlyChild),
+            "first-of-type" => Ok(PseudoClass::FirstOfType),
+            "last-of-type" => Ok(PseudoClass::LastOfType),
+            "only-of-type" => Ok(PseudoClass::OnlyOfType),
+            "link" | "any-link" => Ok(PseudoClass::Link),
+            "checked" => Ok(PseudoClass::Checked),
+            "enabled" => Ok(PseudoClass::Enabled),
+            "disabled" => Ok(PseudoClass::Disabled),
             "lang" => {
                 self.expect(b'(')?;
                 self.skip_ws();
@@ -392,11 +392,11 @@ impl<'a> Parser<'a> {
                 };
                 self.skip_ws();
                 self.expect(b')')?;
-                Ok(Pseudo::Lang(value.to_ascii_lowercase()))
+                Ok(PseudoClass::Lang(value.to_ascii_lowercase()))
             }
-            "root" => Ok(Pseudo::Root),
-            "empty" => Ok(Pseudo::Empty),
-            "scope" => Ok(Pseudo::Scope),
+            "root" => Ok(PseudoClass::Root),
+            "empty" => Ok(PseudoClass::Empty),
+            "scope" => Ok(PseudoClass::Scope),
             "contains" => {
                 self.expect(b'(')?;
                 self.skip_ws();
@@ -409,34 +409,34 @@ impl<'a> Parser<'a> {
                 };
                 self.skip_ws();
                 self.expect(b')')?;
-                Ok(Pseudo::Contains(value))
+                Ok(PseudoClass::Contains(value))
             }
             "hover" | "focus" | "active" | "visited" | "target" | "focus-within"
-            | "focus-visible" => Ok(Pseudo::Never),
-            "not" => Ok(Pseudo::Not(self.parse_nested_list()?)),
-            "is" | "where" => Ok(Pseudo::Is(self.parse_nested_list()?)),
-            "has" => Ok(Pseudo::Has(self.parse_relative_list()?)),
+            | "focus-visible" => Ok(PseudoClass::Never),
+            "not" => Ok(PseudoClass::Not(self.parse_nested_list()?)),
+            "is" | "where" => Ok(PseudoClass::Is(self.parse_nested_list()?)),
+            "has" => Ok(PseudoClass::Has(self.parse_relative_list()?)),
             "nth-child" => {
                 let (a, b) = self.parse_an_plus_b()?;
-                Ok(Pseudo::NthChild(a, b))
+                Ok(PseudoClass::NthChild(a, b))
             }
             "nth-last-child" => {
                 let (a, b) = self.parse_an_plus_b()?;
-                Ok(Pseudo::NthLastChild(a, b))
+                Ok(PseudoClass::NthLastChild(a, b))
             }
             "nth-of-type" => {
                 let (a, b) = self.parse_an_plus_b()?;
-                Ok(Pseudo::NthOfType(a, b))
+                Ok(PseudoClass::NthOfType(a, b))
             }
             "nth-last-of-type" => {
                 let (a, b) = self.parse_an_plus_b()?;
-                Ok(Pseudo::NthLastOfType(a, b))
+                Ok(PseudoClass::NthLastOfType(a, b))
             }
             _ => Err(self.error(format!("unsupported pseudo-class :{name}"))),
         }
     }
 
-    fn parse_nested_list(&mut self) -> Result<Vec<Complex>, CssError> {
+    fn parse_nested_list(&mut self) -> Result<Vec<ComplexSelector>, CssError> {
         self.expect(b'(')?;
         let list = self.parse_list(true)?;
         self.expect(b')')?;
@@ -617,7 +617,7 @@ mod tests {
         assert_eq!(c.compounds[0].tag.as_deref(), Some("div"));
         assert_eq!(c.compounds[0].classes, vec!["foo"]);
         assert_eq!(c.compounds[0].id.as_deref(), Some("bar"));
-        assert!(c.compounds[0].attrs[0].case_insensitive);
+        assert!(c.compounds[0].attributes[0].case_insensitive);
     }
 
     #[test]
@@ -633,18 +633,18 @@ mod tests {
     fn parses_nth() {
         let s = parse_selector("li:nth-child(2n+1)").unwrap();
         assert_eq!(
-            s.complexes[0].compounds[0].pseudos,
-            vec![Pseudo::NthChild(2, 1)]
+            s.complexes[0].compounds[0].pseudos_classes,
+            vec![PseudoClass::NthChild(2, 1)]
         );
         let s = parse_selector("li:nth-child(odd)").unwrap();
         assert_eq!(
-            s.complexes[0].compounds[0].pseudos,
-            vec![Pseudo::NthChild(2, 1)]
+            s.complexes[0].compounds[0].pseudos_classes,
+            vec![PseudoClass::NthChild(2, 1)]
         );
         let s = parse_selector("li:nth-child(-n+3)").unwrap();
         assert_eq!(
-            s.complexes[0].compounds[0].pseudos,
-            vec![Pseudo::NthChild(-1, 3)]
+            s.complexes[0].compounds[0].pseudos_classes,
+            vec![PseudoClass::NthChild(-1, 3)]
         );
     }
 
@@ -652,17 +652,17 @@ mod tests {
     fn parses_pseudo_elements() {
         let s = parse_selector("a.link::attr(href)").unwrap();
         assert_eq!(
-            s.complexes[0].pseudo,
+            s.complexes[0].pseudo_element,
             Some(PseudoElement::Attr("href".into()))
         );
         let s = parse_selector("p::text").unwrap();
-        assert_eq!(s.complexes[0].pseudo, Some(PseudoElement::Text));
+        assert_eq!(s.complexes[0].pseudo_element, Some(PseudoElement::Text));
     }
 
     #[test]
     fn parses_has_relative() {
         let s = parse_selector("div:has(> a.foo, ~ p)").unwrap();
-        let Pseudo::Has(rels) = &s.complexes[0].compounds[0].pseudos[0] else {
+        let PseudoClass::Has(rels) = &s.complexes[0].compounds[0].pseudos_classes[0] else {
             panic!();
         };
         assert_eq!(rels.len(), 2);

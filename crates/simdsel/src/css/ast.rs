@@ -2,38 +2,38 @@
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct SelectorList {
     /// One or more complex selectors.
-    pub complexes: Vec<Complex>,
+    pub complexes: Vec<ComplexSelector>,
 }
 
 /// Compounds joined by combinators, plus an optional trailing pseudo-element.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct Complex {
+pub struct ComplexSelector {
     /// Compounds from left to right.
-    pub compounds: Vec<Compound>,
+    pub compounds: Vec<CompoundSelector>,
     /// Length is `compounds.len() - 1`.
     pub combinators: Vec<Combinator>,
     /// `::text` / `::attr(...)` at the end.
-    pub pseudo: Option<PseudoElement>,
+    pub pseudo_element: Option<PseudoElement>,
 }
 
 /// A compound selector, evaluated as one bitset predicate.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
-pub struct Compound {
+pub struct CompoundSelector {
     /// `None` means any element (`*` or omitted).
     pub tag: Option<String>,
     pub universal: bool,
     /// A universal the parser inserted because a pseudo-element had no compound
     /// of its own (`A ::text`).  After a descendant combinator it is
     /// `descendant-or-self`, which is how parsel attaches the pseudo-element.
-    pub implied_universal: bool,
+    pub implicit_universal: bool,
     /// `#id`.
     pub id: Option<String>,
     /// `.class` list.
     pub classes: Vec<String>,
     /// Attribute predicates.
-    pub attrs: Vec<AttrPred>,
+    pub attributes: Vec<AttrPred>,
     /// Pseudo classes.
-    pub pseudos: Vec<Pseudo>,
+    pub pseudos_classes: Vec<PseudoClass>,
 }
 
 /// Combinators.
@@ -86,7 +86,7 @@ pub struct AttrPred {
 
 /// A pseudo class.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub enum Pseudo {
+pub enum PseudoClass {
     /// `:first-child`
     FirstChild,
     /// `:last-child`
@@ -106,9 +106,9 @@ pub enum Pseudo {
     /// `:nth-last-of-type(An+B)`
     NthLastOfType(i32, i32),
     /// `:not(...)`
-    Not(Vec<Complex>),
+    Not(Vec<ComplexSelector>),
     /// `:is(...)` / `:where(...)`
-    Is(Vec<Complex>),
+    Is(Vec<ComplexSelector>),
     /// `:has(...)`
     Has(Vec<RelativeSelector>),
     /// `:root`
@@ -141,7 +141,7 @@ pub struct RelativeSelector {
     /// Relation to the `:has()` subject.
     pub relation: Combinator,
     /// The complex selector after the relation.
-    pub complex: Complex,
+    pub complex: ComplexSelector,
 }
 
 /// Pseudo-elements supported by parsel.

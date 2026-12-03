@@ -9,8 +9,8 @@ use crate::record::{MatchKind, MatchRecord};
 use crate::simd::{name_mask, tag_code_mask};
 
 use super::ast::{
-    AttrOp, AttrPred, Combinator, Complex, Compound, Pseudo, PseudoElement, RelativeSelector,
-    SelectorList,
+    AttrOp, AttrPred, Combinator, ComplexSelector, CompoundSelector, PseudoClass, PseudoElement,
+    RelativeSelector, SelectorList,
 };
 use super::cache::{ChildIndex, QueryCache};
 
@@ -273,7 +273,7 @@ impl<'a> Eval<'a> {
 
     /// Evaluates a complex selector left-to-right: the final bitset equals the
     /// rightmost compound's matches, without per-element ancestor walks.
-    fn complex_mask(&self, complex: &Complex) -> Result<BitSet> {
+    fn complex_mask(&self, complex: &ComplexSelector) -> Result<BitSet> {
         // No combinator: the compound mask is the answer.
         if complex.combinators.is_empty() {
             return self.compound_mask(&complex.compounds[0]);
@@ -288,8 +288,8 @@ impl<'a> Eval<'a> {
             // off an implied `*`; after a descendant combinator that implied
             // universal is `descendant-or-self`, so A's own text/attributes are
             // included, as in parsel/cssselect.
-            let include_self =
-                *combinator == Combinator::Descendant && complex.compounds[i + 1].implied_universal;
+            let include_self = *combinator == Combinator::Descendant
+                && complex.compounds[i + 1].implicit_universal;
             let windows = self.relation_windows(&current, *combinator, include_self);
             current = self.compound_points_in_windows(&complex.compounds[i + 1], &windows)?;
         }
@@ -360,7 +360,7 @@ impl<'a> Eval<'a> {
 
     fn compound_points_in_windows(
         &self,
-        compound: &Compound,
+        compound: &CompoundSelector,
         windows: &[(u32, u32)],
     ) -> Result<Vec<u32>> {
         let candidates = compound
@@ -387,12 +387,12 @@ impl<'a> Eval<'a> {
         }
         points.sort_unstable();
         points.dedup();
-        if !compound.pseudos.is_empty() {
+        if !compound.pseudos_classes.is_empty() {
             let mut mask = BitSet::new_empty(self.n);
             for &id in &points {
                 mask.insert(id as usize);
             }
-            for pseudo in &compound.pseudos {
+            for pseudo in &compound.pseudos_classes {
                 self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref())?;
             }
             points = mask.iter().map(|i| i as u32).collect();
@@ -471,7 +471,7 @@ impl<'a> Eval<'a> {
     /// Attribute-key candidate superset for a compound, or `None`.  `class` is
     /// included: the SIMD key mask (~2 us on a 140 KiB page) beats testing every
     /// candidate (~10 ns each) once 45% of elements carry the key.
-    fn attr_candidates(&self, compound: &Compound) -> Option<BitSet> {
+    fn attr_candidates(&self, compound: &CompoundSelector) -> Option<BitSet> {
         if compound.tag.is_some() {
             return None;
         }
@@ -482,7 +482,7 @@ impl<'a> Eval<'a> {
         if !compound.classes.is_empty() {
             keys.push("class");
         }
-        for pred in &compound.attrs {
+        for pred in &compound.attributes {
             // `[a!=v]` also matches elements without `a`, so the key mask is not
             // a superset of its matches.
             if pred.op == AttrOp::NotEquals && pred.value.as_deref().is_some_and(|v| !v.is_empty())
@@ -514,8 +514,8 @@ impl<'a> Eval<'a> {
 
     /// Evaluates one compound into a bitset: type selectors use the lazy tag
     /// index, attribute keys the query-side index, pseudos filter afterwards.
-    fn compound_mask(&self, compound: &Compound) -> Result<BitSet> {
-        if compound.pseudos.is_empty()
+    fn compound_mask(&self, compound: &CompoundSelector) -> Result<BitSet> {
+        if compound.pseudos_classes.is_empty()
             && let Some(mask) = self.cache.get_compound(compound)
         {
             return Ok(mask);
@@ -546,17 +546,17 @@ impl<'a> Eval<'a> {
             }
         }
 
-        for pseudo in &compound.pseudos {
+        for pseudo in &compound.pseudos_classes {
             self.apply_pseudo(&mut mask, pseudo, compound.tag.as_deref())?;
         }
         self.live_filter(&mut mask);
-        if compound.pseudos.is_empty() {
+        if compound.pseudos_classes.is_empty() {
             self.cache.put_compound(compound.clone(), mask.clone());
         }
         Ok(mask)
     }
 
-    fn matches_static(&self, id: u32, compound: &Compound, skip_tag: bool) -> bool {
+    fn matches_static(&self, id: u32, compound: &CompoundSelector, skip_tag: bool) -> bool {
         let node = self.doc.node(id);
         if !skip_tag
             && let Some(tag) = &compound.tag
@@ -607,7 +607,7 @@ impl<'a> Eval<'a> {
             }
         }
 
-        for pred in &compound.attrs {
+        for pred in &compound.attributes {
             if !matches_attr(self.doc, id, pred) {
                 return false;
             }
@@ -703,26 +703,35 @@ impl<'a> Eval<'a> {
         false
     }
 
-    fn apply_pseudo(&self, mask: &mut BitSet, pseudo: &Pseudo, tag: Option<&str>) -> Result<()> {
+    fn apply_pseudo(
+        &self,
+        mask: &mut BitSet,
+        pseudo: &PseudoClass,
+        tag: Option<&str>,
+    ) -> Result<()> {
         match pseudo {
-            Pseudo::FirstChild => self.filter_position(mask, Position::FirstChild),
-            Pseudo::LastChild => self.filter_position(mask, Position::LastChild),
-            Pseudo::OnlyChild => self.filter_position(mask, Position::OnlyChild),
-            Pseudo::NthChild(a, b) => self.filter_position(mask, Position::Nth(*a, *b)),
-            Pseudo::NthLastChild(a, b) => self.filter_position(mask, Position::NthLast(*a, *b)),
-            Pseudo::FirstOfType => self.filter_of_type(mask, tag, OfType::First),
-            Pseudo::LastOfType => self.filter_of_type(mask, tag, OfType::Last),
-            Pseudo::NthOfType(a, b) => self.filter_of_type(mask, tag, OfType::Nth(*a, *b)),
-            Pseudo::NthLastOfType(a, b) => self.filter_of_type(mask, tag, OfType::NthLast(*a, *b)),
-            Pseudo::Not(list) => {
+            PseudoClass::FirstChild => self.filter_position(mask, Position::FirstChild),
+            PseudoClass::LastChild => self.filter_position(mask, Position::LastChild),
+            PseudoClass::OnlyChild => self.filter_position(mask, Position::OnlyChild),
+            PseudoClass::NthChild(a, b) => self.filter_position(mask, Position::Nth(*a, *b)),
+            PseudoClass::NthLastChild(a, b) => {
+                self.filter_position(mask, Position::NthLast(*a, *b))
+            }
+            PseudoClass::FirstOfType => self.filter_of_type(mask, tag, OfType::First),
+            PseudoClass::LastOfType => self.filter_of_type(mask, tag, OfType::Last),
+            PseudoClass::NthOfType(a, b) => self.filter_of_type(mask, tag, OfType::Nth(*a, *b)),
+            PseudoClass::NthLastOfType(a, b) => {
+                self.filter_of_type(mask, tag, OfType::NthLast(*a, *b))
+            }
+            PseudoClass::Not(list) => {
                 let nested = self.complex_list_mask(list)?;
                 mask.subtract(&nested);
             }
-            Pseudo::Is(list) => {
+            PseudoClass::Is(list) => {
                 let nested = self.complex_list_mask(list)?;
                 mask.intersect(&nested);
             }
-            Pseudo::Has(relatives) => {
+            PseudoClass::Has(relatives) => {
                 let mut matches = BitSet::new_empty(self.n);
                 for relative in relatives {
                     let nested = self.relative_mask(relative)?;
@@ -730,10 +739,10 @@ impl<'a> Eval<'a> {
                 }
                 mask.intersect(&matches);
             }
-            Pseudo::Root => {
+            PseudoClass::Root => {
                 self.filter(mask, |id| Some(id) == self.root_element);
             }
-            Pseudo::Empty => self.filter(mask, |id| {
+            PseudoClass::Empty => self.filter(mask, |id| {
                 let mut child = self.doc.node(id).first_child();
                 while child != NONE {
                     if !self.is_detached(child) {
@@ -743,32 +752,32 @@ impl<'a> Eval<'a> {
                 }
                 true
             }),
-            Pseudo::Scope => {
+            PseudoClass::Scope => {
                 let scope = self.scope_mask().clone();
                 mask.intersect(&scope);
             }
-            Pseudo::Contains(text) => {
+            PseudoClass::Contains(text) => {
                 self.filter(mask, |id| self.text_content(id).contains(text));
             }
-            Pseudo::OnlyOfType => {
+            PseudoClass::OnlyOfType => {
                 self.filter_of_type(mask, tag, OfType::First);
                 self.filter_of_type(mask, tag, OfType::Last);
             }
-            Pseudo::Link => self.filter(mask, |id| self.is_link(id)),
-            Pseudo::Checked => self.filter(mask, |id| self.is_checked(id)),
-            Pseudo::Disabled => self.filter(mask, |id| self.is_disabled(id)),
-            Pseudo::Enabled => {
+            PseudoClass::Link => self.filter(mask, |id| self.is_link(id)),
+            PseudoClass::Checked => self.filter(mask, |id| self.is_checked(id)),
+            PseudoClass::Disabled => self.filter(mask, |id| self.is_disabled(id)),
+            PseudoClass::Enabled => {
                 self.filter(mask, |id| self.is_disableable(id) && !self.is_disabled(id))
             }
-            Pseudo::Lang(value) => self.filter(mask, |id| self.lang_matches(id, value)),
-            Pseudo::Never => {
+            PseudoClass::Lang(value) => self.filter(mask, |id| self.lang_matches(id, value)),
+            PseudoClass::Never => {
                 mask.clear();
             }
         }
         Ok(())
     }
 
-    fn complex_list_mask(&self, list: &[Complex]) -> Result<BitSet> {
+    fn complex_list_mask(&self, list: &[ComplexSelector]) -> Result<BitSet> {
         let mut out = BitSet::new_empty(self.n);
         for complex in list {
             out.union(&self.complex_mask(complex)?);
@@ -1099,29 +1108,29 @@ fn selector_starts_with_implied_universal(selector: &SelectorList) -> bool {
     selector
         .complexes
         .iter()
-        .any(|complex| complex.compounds[0].implied_universal)
+        .any(|complex| complex.compounds[0].implicit_universal)
 }
 
 fn selector_has_scope(selector: &SelectorList) -> bool {
-    let complexes = |list: &[Complex]| list.iter().any(complex_has_scope);
+    let complexes = |list: &[ComplexSelector]| list.iter().any(complex_has_scope);
     selector.complexes.iter().any(|complex| {
         complex.compounds.iter().any(|compound| {
-            compound.pseudos.iter().any(|pseudo| match pseudo {
-                Pseudo::Scope => true,
-                Pseudo::Not(list) | Pseudo::Is(list) => complexes(list),
-                Pseudo::Has(rels) => rels.iter().any(|r| complex_has_scope(&r.complex)),
+            compound.pseudos_classes.iter().any(|pseudo| match pseudo {
+                PseudoClass::Scope => true,
+                PseudoClass::Not(list) | PseudoClass::Is(list) => complexes(list),
+                PseudoClass::Has(rels) => rels.iter().any(|r| complex_has_scope(&r.complex)),
                 _ => false,
             })
         })
     })
 }
 
-fn complex_has_scope(complex: &Complex) -> bool {
+fn complex_has_scope(complex: &ComplexSelector) -> bool {
     complex.compounds.iter().any(|compound| {
-        compound.pseudos.iter().any(|pseudo| match pseudo {
-            Pseudo::Scope => true,
-            Pseudo::Not(list) | Pseudo::Is(list) => list.iter().any(complex_has_scope),
-            Pseudo::Has(rels) => rels.iter().any(|r| complex_has_scope(&r.complex)),
+        compound.pseudos_classes.iter().any(|pseudo| match pseudo {
+            PseudoClass::Scope => true,
+            PseudoClass::Not(list) | PseudoClass::Is(list) => list.iter().any(complex_has_scope),
+            PseudoClass::Has(rels) => rels.iter().any(|r| complex_has_scope(&r.complex)),
             _ => false,
         })
     })
@@ -1139,11 +1148,11 @@ fn element_record(doc: &Document<'_>, id: u32) -> MatchRecord {
 }
 
 pub(crate) fn common_pseudo(selector: &SelectorList) -> Option<PseudoElement> {
-    let first = selector.complexes.first()?.pseudo.clone();
+    let first = selector.complexes.first()?.pseudo_element.clone();
     if selector
         .complexes
         .iter()
-        .all(|complex| complex.pseudo == first)
+        .all(|complex| complex.pseudo_element == first)
     {
         first
     } else {

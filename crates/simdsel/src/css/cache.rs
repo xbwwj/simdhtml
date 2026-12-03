@@ -5,7 +5,7 @@ use simdhtml::document::Document;
 
 use crate::bitset::BitSet;
 
-use super::ast::Compound;
+use super::ast::CompoundSelector;
 
 #[derive(Debug)]
 pub(super) struct ChildIndex {
@@ -27,7 +27,7 @@ pub struct QueryCache {
     child_index: OnceCell<ChildIndex>,
     tag_masks: RefCell<FxHashMap<String, BitSet>>,
     attr_masks: RefCell<FxHashMap<String, BitSet>>,
-    bare_compounds: RefCell<FxHashMap<Compound, BitSet>>,
+    bare_compounds: RefCell<FxHashMap<CompoundSelector, BitSet>>,
 }
 
 impl QueryCache {
@@ -64,11 +64,11 @@ impl QueryCache {
         self.attr_masks.borrow_mut().insert(name, mask);
     }
 
-    pub(super) fn get_compound(&self, compound: &Compound) -> Option<BitSet> {
+    pub(super) fn get_compound(&self, compound: &CompoundSelector) -> Option<BitSet> {
         self.bare_compounds.borrow().get(compound).cloned()
     }
 
-    pub(super) fn put_compound(&self, compound: Compound, mask: BitSet) {
+    pub(super) fn put_compound(&self, compound: CompoundSelector, mask: BitSet) {
         self.bare_compounds.borrow_mut().insert(compound, mask);
     }
 

@@ -12,8 +12,8 @@ use simdhtml::document::{Document as RawDocument, NONE};
 
 /// Returns the raw attribute name as it appears in the source HTML.
 ///
-/// The returned bytes are neither case-normalized nor interned.
-pub(crate) fn attribute_name<'a>(doc: &'a RawDocument<'_>, attr: u32) -> &'a [u8] {
+/// The returned text is neither case-normalized nor interned.
+pub(crate) fn attribute_name<'a>(doc: &'a RawDocument<'_>, attr: u32) -> &'a str {
     let start = doc.attrs.name_start[attr as usize] as usize;
     let end = start + doc.attrs.name_len[attr as usize] as usize;
     &doc.input[start..end]
@@ -27,7 +27,7 @@ pub(crate) fn attribute_name<'a>(doc: &'a RawDocument<'_>, attr: u32) -> &'a [u8
 pub(crate) fn attribute_value_raw<'a>(doc: &'a RawDocument<'_>, attr: u32) -> &'a [u8] {
     let start = doc.attrs.value_start[attr as usize] as usize;
     let end = start + doc.attrs.value_len[attr as usize] as usize;
-    &doc.input[start..end]
+    &doc.input.as_bytes()[start..end]
 }
 
 /// Returns the attribute value with HTML character references decoded
@@ -42,7 +42,7 @@ pub(crate) fn attribute_value<'a>(doc: &'a RawDocument<'_>, attr: u32) -> Cow<'a
 
 /// Decodes and normalizes an attribute value within the given source span.
 fn decode_attribute_span<'a>(doc: &'a RawDocument<'_>, span: Range<usize>) -> Cow<'a, str> {
-    let raw = std::str::from_utf8(&doc.input[span]).expect("Document input is valid UTF-8");
+    let raw = &doc.input[span];
     replace_nulls(decode_character_references(raw, true))
 }
 
@@ -95,7 +95,7 @@ pub(crate) fn find_attribute_bytes(doc: &RawDocument<'_>, node: u32, name: &[u8]
     let range = attribute_range(doc, node);
     let mut attr = range.start;
     while attr < range.end {
-        if ascii_name_eq(attribute_name(doc, attr), name) {
+        if ascii_name_eq(attribute_name(doc, attr).as_bytes(), name) {
             return Some(attr);
         }
         attr += 1;
@@ -121,11 +121,11 @@ pub(crate) fn text_content(doc: &RawDocument<'_>, node: u32) -> String {
     out
 }
 
-/// Returns the original source bytes spanning a node's outer HTML.
+/// Returns the original source text spanning a node's outer HTML.
 ///
 /// The returned slice references the original document input without
 /// serialization or reformatting.
-pub(crate) fn outer_html<'a>(doc: &'a RawDocument<'_>, node: u32) -> &'a [u8] {
+pub(crate) fn outer_html<'a>(doc: &'a RawDocument<'_>, node: u32) -> &'a str {
     let n = doc.node(node);
     let span = n.span();
     &doc.input[span.start as usize..n.outer_end() as usize]

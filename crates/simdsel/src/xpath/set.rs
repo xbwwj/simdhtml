@@ -420,7 +420,7 @@ impl<'d, 'a> Axes<'d, 'a> {
                 let mut out = Set::new(self.n);
                 candidates.for_each_id(|id| {
                     if self.doc.node(id).is_element()
-                        && name_eq(NodeRef::element(id).name(self.doc).as_bytes(), name)
+                        && name_eq(NodeRef::element(id).name(self.doc), name)
                     {
                         out.insert_id(id);
                     }
@@ -630,7 +630,7 @@ impl<'d, 'a> Axes<'d, 'a> {
                     }
                     let tag = node.tag_token();
                     let hit = if code == 0 || tag == NONE {
-                        name_eq(NodeRef::element(id).name(self.doc).as_bytes(), name)
+                        name_eq(NodeRef::element(id).name(self.doc), name)
                     } else {
                         self.doc.tags.code[tag as usize] == code
                     };
@@ -1020,11 +1020,7 @@ fn attribute_test(
         if !keep(&node) {
             continue;
         }
-        let name = std::str::from_utf8(attribute_name(
-            doc,
-            node.attr_index().expect("attribute node"),
-        ))
-        .expect("Document input is valid UTF-8");
+        let name = attribute_name(doc, node.attr_index().expect("attribute node"));
         if names.iter().any(|other| other.eq_ignore_ascii_case(name)) {
             continue;
         }

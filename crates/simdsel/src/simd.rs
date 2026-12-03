@@ -27,7 +27,7 @@ fn name_mask_scalar(
             continue;
         }
         let start = starts[i] as usize;
-        if !doc.input[start..start + len].eq_ignore_ascii_case(needle) {
+        if !doc.input.as_bytes()[start..start + len].eq_ignore_ascii_case(needle) {
             continue;
         }
         let node = resolve(i);

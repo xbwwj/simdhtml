@@ -198,17 +198,18 @@ fn raw_mode_namespace(name: &[u8]) -> Namespace {
 }
 
 pub(crate) fn build_with<'a>(
-    input: std::borrow::Cow<'a, [u8]>,
+    input: std::borrow::Cow<'a, str>,
     index: &ScanOutput,
     mut tokens: Tokens,
     mode: RepairMode,
 ) -> Document<'a> {
     let input_len = input.len() as u32;
+    let bytes = input.as_bytes();
     let node_capacity = tokens.tags.len() + index.text_runs.len() + 1;
     let mut builder = TreeBuilder::new(input_len, node_capacity, tokens.tags.len());
 
     let (normal_flags, diagnostics, tag_name_override, merges, extra_tag_elements) =
-        spec::build(&input, &tokens, index, mode, &mut builder);
+        spec::build(bytes, &tokens, index, mode, &mut builder);
 
     // "Adjust SVG attributes" / "Adjust MathML attributes": the table applies
     // only to foreign elements, so the namespace of the element the token
@@ -226,7 +227,7 @@ pub(crate) fn build_with<'a>(
         for attr in tokens.tags[tag_index].attr_range.clone() {
             let start = tokens.attr_name_start[attr as usize] as usize;
             let len = tokens.attr_name_len[attr as usize] as usize;
-            if let Some(index) = adjusted_attr_index(&input[start..start + len], ns) {
+            if let Some(index) = adjusted_attr_index(&bytes[start..start + len], ns) {
                 attr_name_override[attr as usize] = index;
             }
         }
@@ -264,11 +265,11 @@ pub(crate) fn build_with<'a>(
         for attr in src_range.clone() {
             let start = tokens.attr_name_start[attr as usize] as usize;
             let len = tokens.attr_name_len[attr as usize] as usize;
-            let name = input[start..start + len].to_vec();
+            let name = bytes[start..start + len].to_vec();
             let present = dest_range.clone().any(|existing| {
                 let es = tokens.attr_name_start[existing as usize] as usize;
                 let el = tokens.attr_name_len[existing as usize] as usize;
-                input[es..es + el].eq_ignore_ascii_case(&name)
+                bytes[es..es + el].eq_ignore_ascii_case(&name)
             });
             if !present {
                 missing.push(attr);

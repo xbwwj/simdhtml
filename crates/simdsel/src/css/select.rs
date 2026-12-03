@@ -60,10 +60,7 @@ pub fn select_as_within_cache<'a, P: Projection>(
 /// Extracts the text/HTML represented by a match record.
 pub fn extract<'a>(doc: &'a RawDocument<'_>, record: &MatchRecord) -> Cow<'a, str> {
     match record.kind {
-        MatchKind::Element => {
-            let bytes = crate::dom::outer_html(doc, record.node);
-            Cow::Borrowed(std::str::from_utf8(bytes).expect("Document input is valid UTF-8"))
-        }
+        MatchKind::Element => Cow::Borrowed(crate::dom::outer_html(doc, record.node)),
         MatchKind::Text => doc.text(record.node),
         MatchKind::Attr => {
             let attr = record.attr.expect("attr record has an attribute index");

@@ -28,10 +28,10 @@ pub const ROOT: u32 = 0;
 
 /// A parsed HTML document.
 ///
-/// It borrows the input when that already was UTF-8 and owns the transcoded bytes otherwise.
+/// It borrows the input when that already was UTF-8 and owns the transcoded text otherwise.
 #[derive(Clone, Debug)]
 pub struct Document<'a> {
-    pub input: Cow<'a, [u8]>,
+    pub input: Cow<'a, str>,
     pub encoding: &'static Encoding,
 
     /// Whether invalid bytes were replaced during decoding.
@@ -84,7 +84,7 @@ impl Document<'_> {
         }
         let start = self.tags.name_start[tag as usize] as usize;
         let len = self.tags.name_len[tag as usize] as usize;
-        std::str::from_utf8(&self.input[start..start + len]).expect("Document input is valid UTF-8")
+        &self.input[start..start + len]
     }
 
     /// Element name as the HTML tree model stores it (ASCII lowercase, except
@@ -119,10 +119,10 @@ impl Document<'_> {
         let start = self.attrs.name_start[attr as usize] as usize;
         let len = self.attrs.name_len[attr as usize] as usize;
         let raw = &self.input[start..start + len];
-        if raw.iter().any(|b| b.is_ascii_uppercase()) {
-            Cow::Owned(String::from_utf8_lossy(raw).to_ascii_lowercase())
+        if raw.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(raw.to_ascii_lowercase())
         } else {
-            Cow::Borrowed(std::str::from_utf8(raw).expect("Document input is valid UTF-8"))
+            Cow::Borrowed(raw)
         }
     }
 
@@ -131,8 +131,7 @@ impl Document<'_> {
         let node = self.node(id);
         debug_assert!(node.is_text() || node.is_comment());
         let span = node.span();
-        let raw = std::str::from_utf8(&self.input[span.start as usize..span.end as usize])
-            .expect("Document input is valid UTF-8");
+        let raw = &self.input[span.start as usize..span.end as usize];
         if node.is_comment() {
             return normalize_newlines(replace_nulls(Cow::Borrowed(raw)));
         }
@@ -162,14 +161,14 @@ impl Document<'_> {
                         && self.tags.token(tag).attr_range.clone().any(|attr| {
                             let start = self.attrs.name_start[attr as usize] as usize;
                             let len = self.attrs.name_len[attr as usize] as usize;
-                            if !self.input[start..start + len].eq_ignore_ascii_case(b"encoding") {
+                            if !self.input[start..start + len].eq_ignore_ascii_case("encoding") {
                                 return false;
                             }
                             let vs = self.attrs.value_start[attr as usize] as usize;
                             let vl = self.attrs.value_len[attr as usize] as usize;
                             let value = &self.input[vs..vs + vl];
-                            value.eq_ignore_ascii_case(b"text/html")
-                                || value.eq_ignore_ascii_case(b"application/xhtml+xml")
+                            value.eq_ignore_ascii_case("text/html")
+                                || value.eq_ignore_ascii_case("application/xhtml+xml")
                         });
                     svg_point || math_text || annotation_xml
                 }
