@@ -122,7 +122,7 @@ unsafe fn tag_code_mask_neon(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
                 let j = bits.trailing_zeros() as usize;
                 let node = doc.tags.element[i + j];
                 if node != NONE {
-                    mask.set(node as usize);
+                    mask.insert(node as usize);
                 }
                 bits &= bits - 1;
             }
@@ -132,7 +132,7 @@ unsafe fn tag_code_mask_neon(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
             if *item == code {
                 let node = doc.tags.element[k];
                 if node != NONE {
-                    mask.set(node as usize);
+                    mask.insert(node as usize);
                 }
             }
         }
