@@ -5,7 +5,7 @@
 //! ```
 
 use simdhtml::simd::fallback::{classify as classify_scalar, prefix_xor as prefix_xor_scalar};
-use simdhtml::simd::{classify, instruction_sets, prefix_xor};
+use simdhtml::simd::{classify, prefix_xor};
 
 use bench::utils::{Args, Engine, Report};
 use corpus::Dataset;
@@ -41,7 +41,6 @@ fn prefix_sum(bytes: &[u8], dispatcher: bool) -> usize {
 
 fn main() {
     let args = Args::parse();
-    println!("features: {:#?}", instruction_sets());
     for (dataset, group) in [
         (Dataset::CommonCrawl, "classify/commoncrawl"),
         (Dataset::Swde, "classify/swde"),

@@ -21,14 +21,19 @@ pub const NEED_ALL: u8 = NEED_LT | NEED_GT | NEED_QUOTES;
 /// Probe the machine simd support on first usage.
 static IMPLEMENTATION: OnceLock<Implementation> = OnceLock::new();
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SimdFeatures {
+    pub avx512: bool,
+    pub avx2: bool,
+    pub pclmulqdq: bool,
+    pub neon: bool,
+}
+
 struct Implementation {
     classify: fn(&[u8; BLOCK_SIZE]) -> StructuralMasks,
     probe_lt: fn(&[u8; BLOCK_SIZE]) -> Option<StructuralMasks>,
     prefix_xor: fn(u64) -> u64,
-    avx512: bool,
-    avx2: bool,
-    pclmulqdq: bool,
-    neon: bool,
+    features: SimdFeatures,
 }
 
 #[inline]
@@ -66,10 +71,12 @@ fn detect() -> Implementation {
             } else {
                 fallback::prefix_xor
             },
-            avx512,
-            avx2,
-            pclmulqdq,
-            neon: false,
+            features: SimdFeatures {
+                avx512,
+                avx2,
+                pclmulqdq,
+                neon: false,
+            },
         }
     }
     #[cfg(target_arch = "aarch64")]
@@ -80,10 +87,12 @@ fn detect() -> Implementation {
             // simdjson's arm64 backend measured PMULL as slower than the
             // six-shift scalar chain: the GPR<->FP transfers dominate.
             prefix_xor: fallback::prefix_xor,
-            avx512: false,
-            avx2: false,
-            pclmulqdq: false,
-            neon: true,
+            features: SimdFeatures {
+                avx512: false,
+                avx2: false,
+                pclmulqdq: false,
+                neon: true,
+            },
         }
     }
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -115,18 +124,8 @@ const FALLBACK: Implementation = Implementation {
 };
 
 #[inline]
-pub fn avx512_available() -> bool {
-    implementation().avx512
-}
-
-#[inline]
-pub fn avx2_available() -> bool {
-    implementation().avx2
-}
-
-#[inline]
-pub fn neon_available() -> bool {
-    implementation().neon
+pub fn simd_features() -> SimdFeatures {
+    implementation().features
 }
 
 /// Classifies one block.
@@ -153,24 +152,4 @@ pub fn prefix_xor(x: u64) -> u64 {
 pub fn prefix_xor_with_carry(x: u64, carry: bool) -> u64 {
     let p = prefix_xor(x);
     if carry { !p } else { p }
-}
-
-/// Target features selected at runtime.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct InstructionSets {
-    pub avx512: bool,
-    pub avx2: bool,
-    pub pclmulqdq: bool,
-    pub neon: bool,
-}
-
-/// Runtime-selected features of the current CPU.
-pub fn instruction_sets() -> InstructionSets {
-    let k = implementation();
-    InstructionSets {
-        avx512: k.avx512,
-        avx2: k.avx2,
-        pclmulqdq: k.pclmulqdq,
-        neon: k.neon,
-    }
 }
