@@ -7,8 +7,6 @@ description = "Corpus benchmarks for simdhtml/simdsel"
 publish = false
 
 [features]
-# External-engine comparisons need html5ever/scraper/dom_query. Off by default
-# so `cargo run -p simdhtml-bench --bin parse` only builds our own crates.
 external = ["dep:html5ever_039", "dep:markup5ever_rcdom", "dep:dom_query", "dep:scraper"]
 
 [dependencies]
