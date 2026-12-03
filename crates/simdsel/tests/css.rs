@@ -4,7 +4,6 @@
 //! `Selection`. Compatibility with Parsel is tested in the Python suite;
 //! selector-engine internals are tested alongside their implementation.
 
-use simdhtml::parse::{ParseOptions, RepairMode};
 use simdsel::prelude::*;
 
 const HTML: &str = r#"
@@ -14,19 +13,12 @@ const HTML: &str = r#"
 
 /// Parses HTML using the default fast parsing mode.
 fn parse_fast(html: &str) -> Document<'_> {
-    Document::parse_text(html).expect("valid HTML")
+    Document::parse_str(html).expect("valid HTML")
 }
 
 /// Parses HTML with browser-style tree repair enabled.
 fn parse_spec(html: &str) -> Document<'_> {
-    Document::parse_with(
-        html.as_bytes(),
-        ParseOptions {
-            repair: RepairMode::Spec,
-            ..Default::default()
-        },
-    )
-    .expect("valid HTML")
+    Document::parse_str_with(html, RepairMode::Spec).expect("valid HTML")
 }
 
 /// Returns the number of elements matching a CSS selector.
@@ -93,8 +85,11 @@ fn selection_split() {
 fn compiled_selector_and_node_handle() {
     let doc = parse_fast("<div><p>a</p><p>b</p></div>");
     let selector = Selector::parse("p").unwrap();
-
     assert_eq!(selector.select(&doc).unwrap().len(), 2);
+    assert_eq!(
+        "p".parse::<Selector>().unwrap().select(&doc).unwrap().len(),
+        2
+    );
 
     let first = doc.css("p").unwrap().first().unwrap();
     assert_eq!(first.text(), "a");
@@ -228,8 +223,8 @@ fn document_ownership_and_encoding() {
         Document::parse_owned(body).expect("parse")
     }
 
-    fn parse_text_owned(html: String) -> Document<'static> {
-        Document::parse_text_owned(html).expect("parse")
+    fn parse_string(html: String) -> Document<'static> {
+        Document::parse_string(html).expect("parse")
     }
 
     // Owned bytes remain valid after the input buffer is transferred.
@@ -246,7 +241,7 @@ fn document_ownership_and_encoding() {
     assert_eq!(sniffed.css("p::text").unwrap().get(), Some("café".into()));
 
     // Text parsing treats the input as UTF-8 rather than sniffing its bytes.
-    let decoded = parse_text_owned("<meta charset='windows-1252'><p>café</p>".to_string());
+    let decoded = parse_string("<meta charset='windows-1252'><p>café</p>".to_string());
     assert_eq!(decoded.css("p::text").unwrap().get(), Some("café".into()));
 
     // Parsing options also apply to owned input.
@@ -260,4 +255,52 @@ fn document_ownership_and_encoding() {
     .unwrap();
 
     assert_eq!(spec.css("html").unwrap().len(), 1);
+}
+
+#[test]
+fn node_queries_match_selection_queries() {
+    let doc = parse_spec(HTML);
+    let item = doc.css(".item").unwrap().first().unwrap();
+
+    assert_eq!(
+        item.css(".title::text").unwrap().get(),
+        Some("First & best".into())
+    );
+    assert_eq!(
+        item.css_as::<Texts>(".title::text").unwrap(),
+        vec!["First & best"]
+    );
+    assert_eq!(item.css_count(".link").unwrap(), 1);
+    assert_eq!(item.xpath(".//a/@href").unwrap().get(), Some("/one".into()));
+
+    // Element roots do not match themselves; text nodes have no descendants.
+    assert_eq!(item.css("div").unwrap().len(), 0);
+    let text = item.css(".title::text").unwrap().first().unwrap();
+    assert_eq!(text.css("*").unwrap().len(), 0);
+    assert_eq!(text.xpath(".//a").unwrap().len(), 0);
+}
+
+#[test]
+fn dropped_nodes_are_invisible_to_css_and_xpath() {
+    let doc = parse_spec(HTML);
+    let items = doc.css(".item").unwrap();
+    let dropped = items.first().unwrap();
+    dropped.drop().unwrap();
+    assert!(dropped.is_detached());
+
+    assert_eq!(doc.css(".item").unwrap().len(), 1);
+    assert_eq!(doc.css_count(".item").unwrap(), 1);
+    assert_eq!(doc.xpath("//div").unwrap().len(), 1);
+    assert_eq!(
+        doc.css(".item").unwrap().xpath(".//a/@href").unwrap().get(),
+        Some("/two".into())
+    );
+
+    // A query scoped inside a dropped subtree still sees that subtree.
+    let scope = Selection::from_node(dropped);
+    assert_eq!(scope.css(".link").unwrap().len(), 1);
+    assert_eq!(
+        scope.xpath(".//a/@href").unwrap().get(),
+        Some("/one".into())
+    );
 }

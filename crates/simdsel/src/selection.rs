@@ -6,9 +6,8 @@ use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document as RawDocument, NONE, ROOT};
 
 use crate::css::ast::SelectorList;
-use crate::css::cache::QueryCache;
 use crate::css::projection::{Count, Projection};
-use crate::css::select::{select_as_within_cache, select_within_cache};
+use crate::css::select::{project, select_within_cache};
 use crate::document::Document;
 use crate::dom;
 use crate::error::{DropError, Result};
@@ -25,9 +24,9 @@ enum Item {
 
 /// An ordered result set over one [`Document`].
 ///
-/// A `Selection` is also the search scope for the next query: `css` and
-/// `xpath` search the descendants of its element nodes. The selected nodes
-/// themselves are not part of the next result unless `:scope` is used.
+/// Items follow document order. A `Selection` also serves as the query scope
+/// for subsequent queries; see [`Select`](crate::prelude::Select) for the
+/// scoping rules.
 #[derive(Clone, Debug)]
 pub struct Selection<'a> {
     doc: Document<'a>,
@@ -177,11 +176,18 @@ impl<'a> Selection<'a> {
     }
 
     /// A one-node selection sharing this document.
+    ///
+    /// `node` must come from this document; a foreign reference or a forged id
+    /// panics when the node is read.
     pub fn at(&self, node: NodeRef) -> Self {
+        debug_assert!((node.node_id() as usize) < self.raw().nodes.len());
         Self::one(self.doc.clone(), node)
     }
 
     /// One single-node selection.
+    ///
+    /// The node keeps its document, so the selection is always internally
+    /// consistent.
     pub fn from_node(node: Node<'a>) -> Self {
         Self::one(node.document().clone(), node.node_ref())
     }
@@ -218,29 +224,8 @@ impl<'a> Selection<'a> {
 
     /// Evaluate a CSS selector and project the result.
     pub fn css_as<'b, P: Projection>(&'b self, query: &str) -> Result<P::Output<'b>> {
-        let parsed = crate::select::compiled(query)?;
-        let roots = self.roots();
-        if roots.is_empty() {
-            return P::finish(
-                self.raw(),
-                &parsed,
-                crate::bitset::BitSet::new_empty(self.raw().nodes.len()),
-            );
-        }
-        let mutation = self.doc.mutation();
-        if mutation.is_active() {
-            let scope_detached = roots.iter().any(|&root| mutation.is_detached(root));
-            let cache = if scope_detached {
-                QueryCache::root()
-            } else {
-                QueryCache::with_detached(
-                    mutation.detached_mask().expect("active mutation").clone(),
-                )
-            };
-            return select_as_within_cache::<P>(self.raw(), &parsed, &roots, &cache);
-        }
-        drop(mutation);
-        select_as_within_cache::<P>(self.raw(), &parsed, &roots, self.doc.cache())
+        let parsed = crate::css::selector::compiled(query)?;
+        project::<P>(&self.doc, &parsed, &self.roots())
     }
 
     /// Count CSS matches without materializing records.
@@ -265,24 +250,6 @@ impl<'a> Selection<'a> {
         roots
     }
 
-    pub(crate) fn from_value(doc: Document<'a>, value: Value) -> Self {
-        let mut items = Vec::new();
-        match value {
-            Value::Nodes(nodes) => {
-                for node in nodes {
-                    if node.kind() == RefKind::Document {
-                        continue;
-                    }
-                    items.push(Item::Node(node));
-                }
-            }
-            Value::Str(text) => items.push(Item::Text(text)),
-            Value::Number(number) => items.push(Item::Text(format_number(number))),
-            Value::Bool(value) => items.push(Item::Text(if value { "1" } else { "0" }.to_string())),
-        }
-        Self { doc, items }
-    }
-
     pub(crate) fn css_inner(&self, parsed: &SelectorList) -> Result<Self> {
         let roots = self.roots();
         if roots.is_empty() {
@@ -293,34 +260,11 @@ impl<'a> Selection<'a> {
     }
 
     pub(crate) fn xpath_inner(&self, expr: &str) -> Result<Self> {
-        let path = XPath::new(expr)?;
-        let raw = self.raw();
         let contexts: Vec<NodeRef> = self
             .nodes()
             .filter(|node| matches!(node.kind(), RefKind::Element | RefKind::Document))
             .collect();
-        let mut items = Vec::new();
-        for context in contexts {
-            match path.eval_at(raw, context)? {
-                Value::Nodes(nodes) => {
-                    for node in nodes {
-                        if node.kind() == RefKind::Document {
-                            continue;
-                        }
-                        items.push(Item::Node(node));
-                    }
-                }
-                Value::Str(text) => items.push(Item::Text(text)),
-                Value::Number(number) => items.push(Item::Text(format_number(number))),
-                Value::Bool(value) => {
-                    items.push(Item::Text(if value { "1" } else { "0" }.to_string()))
-                }
-            }
-        }
-        Ok(Self {
-            doc: self.doc.clone(),
-            items,
-        })
+        xpath_within(self.doc.clone(), &contexts, expr)
     }
 
     fn item_value<'s>(&'s self, item: &'s Item) -> Cow<'s, str> {
@@ -339,6 +283,9 @@ impl<'a> Selection<'a> {
 }
 
 /// A handle to one node in a [`Document`].
+///
+/// Query the node's descendants with [`Select`](crate::prelude::Select), which
+/// also covers selections and the document itself.
 #[derive(Clone, Debug)]
 pub struct Node<'a> {
     doc: Document<'a>,
@@ -360,7 +307,10 @@ impl<'a> Node<'a> {
         self.node
     }
 
-    /// The node id.
+    /// The node's preorder id within the document.
+    ///
+    /// Ids stay stable when nodes are dropped and
+    /// [`is_detached`](Self::is_detached) reports whether this one has been.
     pub fn node_id(&self) -> u32 {
         self.node.node_id()
     }
@@ -455,20 +405,89 @@ impl<'a> Node<'a> {
         Selection::one(self.doc.clone(), self.node)
     }
 
-    /// CSS selection inside this node's descendants.
-    pub fn css(&self, query: &str) -> Result<Selection<'a>> {
-        crate::select::Select::css(&self.selection(), query)
+    /// Evaluate a CSS selector inside this node and project the result.
+    pub fn css_as<'b, P: Projection>(&'b self, query: &str) -> Result<P::Output<'b>> {
+        let parsed = crate::css::selector::compiled(query)?;
+        let (roots, len) = self.query_roots();
+        project::<P>(&self.doc, &parsed, &roots[..len])
     }
 
-    /// XPath selection inside this node's descendants.
-    pub fn xpath(&self, expr: &str) -> Result<Selection<'a>> {
-        crate::select::Select::xpath(&self.selection(), expr)
+    /// Count CSS matches inside this node without materializing records.
+    pub fn css_count(&self, query: &str) -> Result<usize> {
+        if self.doc.mutation().is_active() {
+            return Ok(<Self as crate::select::Select>::css(self, query)?.len());
+        }
+        self.css_as::<Count>(query)
     }
 
     /// Remove this node and its subtree from the document.
     pub fn drop(&self) -> Result<(), DropError> {
         self.selection().drop()
     }
+
+    /// Roots for queries scoped to this node: itself for an element, the
+    /// document root for the document node, none for nodes without descendants.
+    pub(crate) fn query_roots(&self) -> ([u32; 1], usize) {
+        match self.node.kind() {
+            RefKind::Document => ([ROOT], 1),
+            RefKind::Element => ([self.node.node_id()], 1),
+            _ => ([0], 0),
+        }
+    }
+
+    pub(crate) fn xpath_inner(&self, expr: &str) -> Result<Selection<'a>> {
+        match self.node.kind() {
+            RefKind::Element | RefKind::Document => {
+                xpath_within(self.doc.clone(), &[self.node], expr)
+            }
+            _ => Ok(Selection::empty(self.doc.clone())),
+        }
+    }
+}
+
+/// Evaluates `expr` at each context node and collects the items.
+///
+/// Nodes dropped from the document are skipped, unless the context itself is
+/// dropped: a query inside a dropped subtree still sees that subtree.
+pub(crate) fn xpath_within<'a>(
+    doc: Document<'a>,
+    contexts: &[NodeRef],
+    expr: &str,
+) -> Result<Selection<'a>> {
+    let path = XPath::new(expr)?;
+    let raw = doc.as_raw();
+    let mutation = doc.mutation();
+    let detached = if mutation.is_active()
+        && !contexts
+            .iter()
+            .any(|context| mutation.is_detached(context.node_id()))
+    {
+        mutation.detached_mask()
+    } else {
+        None
+    };
+
+    let mut items = Vec::new();
+    for &context in contexts {
+        match path.eval_at(raw, context)? {
+            Value::Nodes(nodes) => {
+                for node in nodes {
+                    if node.kind() == RefKind::Document {
+                        continue;
+                    }
+                    if detached.is_some_and(|set| set.contains(node.node_id() as usize)) {
+                        continue;
+                    }
+                    items.push(Item::Node(node));
+                }
+            }
+            Value::Str(text) => items.push(Item::Text(text)),
+            Value::Number(number) => items.push(Item::Text(format_number(number))),
+            Value::Bool(value) => items.push(Item::Text(if value { "1" } else { "0" }.to_string())),
+        }
+    }
+    drop(mutation);
+    Ok(Selection { doc, items })
 }
 
 fn node_ref_of(raw: &RawDocument<'_>, id: u32) -> NodeRef {
@@ -609,22 +628,11 @@ pub(crate) fn select_records(
     roots: &[u32],
     parsed: &SelectorList,
 ) -> Result<Vec<MatchRecord>> {
-    let raw = doc.as_raw();
-    let mutation = doc.mutation();
-    let active = mutation.is_active();
-    let scope_detached = roots.iter().any(|&root| mutation.is_detached(root));
-    let mut records = if active && !scope_detached {
-        let cache =
-            QueryCache::with_detached(mutation.detached_mask().expect("active mutation").clone());
-        select_within_cache(raw, parsed, roots, &cache)?
-    } else if active {
-        let cache = QueryCache::root();
-        select_within_cache(raw, parsed, roots, &cache)?
-    } else {
-        select_within_cache(raw, parsed, roots, doc.cache())?
-    };
-    if active && !scope_detached {
-        records.retain(|record| !mutation.is_detached(record.node));
+    let detached = doc.mutation_cache(roots);
+    let cache = detached.as_ref().unwrap_or_else(|| doc.cache());
+    let mut records = select_within_cache(doc.as_raw(), parsed, roots, cache)?;
+    if let Some(detached) = cache.detached() {
+        records.retain(|record| !detached.contains(record.node as usize));
     }
     Ok(records)
 }

@@ -1,3 +1,11 @@
+//! XPath 1.0 values and node references.
+//!
+//! Evaluation yields a [`Value`]: a node-set in document order and without
+//! duplicates, a string, a number, or a boolean. Queries through
+//! [`Select::xpath`](crate::prelude::Select::xpath) convert scalars to string
+//! items and node-sets to node items in the same
+//! [`Selection`](crate::selection::Selection).
+
 use std::borrow::Cow;
 
 use simdhtml::document::{Document, NONE};
@@ -22,6 +30,10 @@ pub enum RefKind {
 
 /// A node in an XPath node-set: elements and text by preorder index,
 /// attributes by owning element plus flat attribute index.
+///
+/// Ids are preorder indexes within one document and stay valid for its
+/// lifetime, including after a node is dropped; a reference is only meaningful
+/// for the document it came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeRef {
     kind: RefKind,

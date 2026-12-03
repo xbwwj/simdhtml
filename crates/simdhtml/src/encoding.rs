@@ -6,6 +6,8 @@ use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 /// by the HTML standard.
 const PRESCAN_LEN: usize = 1024;
 
+const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+
 /// Result of [`decode`] or [`decode_with`].
 #[derive(Debug)]
 pub struct Decoded<'a> {
@@ -93,6 +95,27 @@ pub fn decode_owned(input: Vec<u8>) -> Decoded<'static> {
 /// [`decode_with`] for an owned buffer.
 pub fn decode_with_owned(input: Vec<u8>, encoding: &'static Encoding) -> Decoded<'static> {
     take_ownership(input, |bytes| decode_with(bytes, encoding))
+}
+
+/// Validates `input` as UTF-8, consuming a leading byte order mark.
+///
+/// Unlike [`decode`], this never transcodes: bytes that are not UTF-8 are an
+/// error.
+pub fn decode_utf8(input: &[u8]) -> Result<Decoded<'_>, simdutf8::compat::Utf8Error> {
+    validate_utf8(input)?;
+    Ok(Decoded {
+        bytes: Cow::Borrowed(input.strip_prefix(UTF8_BOM).unwrap_or(input)),
+        encoding: UTF_8,
+        errors: false,
+    })
+}
+
+/// [`decode_utf8`] for an owned buffer.
+pub fn decode_utf8_owned(input: Vec<u8>) -> Result<Decoded<'static>, simdutf8::compat::Utf8Error> {
+    validate_utf8(&input)?;
+    Ok(take_ownership(input, |bytes| {
+        decode_utf8(bytes).expect("validated above")
+    }))
 }
 
 /// Runs a borrowing decode, then moves the buffer into the result.  A borrowing

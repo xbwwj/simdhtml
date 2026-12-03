@@ -64,10 +64,10 @@ cargo add simdsel
 ```
 
 ```rust
-use simdsel::{Document, Select};
+use simdsel::prelude::{Document, Select};
 
-fn main() -> Result<(), simdsel::Error> {
-    let doc = Document::parse_text(
+fn main() -> Result<(), simdsel::error::Error> {
+    let doc = Document::parse_str(
         r#"<div class="item" data-id="1"><h2>First &amp; best</h2></div>"#,
     )?;
 

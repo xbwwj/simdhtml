@@ -3,17 +3,25 @@
 //! Coordinates input decoding, lexical scanning, tokenization, and tree
 //! construction to produce a [`Document`].
 
+use std::borrow::Cow;
+
 use encoding_rs::Encoding;
 
 use crate::document::Document;
 use crate::error::{ParseError, Result};
 use crate::{encoding, scanner, tokenizer, tree_builder};
 
-/// Configuration for HTML parsing.
+/// Configuration for parsing byte input.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ParseOptions {
     pub encoding: EncodingMode,
     pub repair: RepairMode,
+}
+
+impl ParseOptions {
+    pub const fn new(encoding: EncodingMode, repair: RepairMode) -> Self {
+        Self { encoding, repair }
+    }
 }
 
 /// How the input byte encoding is determined and decoded.
@@ -27,7 +35,8 @@ pub enum EncodingMode {
     /// BOM will still win, `<meta>` is ignored.
     Explicit(&'static Encoding),
 
-    /// The input is already UTF-8. Non UTF-8 bytes now become an error.
+    /// The input is already UTF-8; non UTF-8 bytes become an error. A leading
+    /// byte order mark is dropped.
     Utf8,
 }
 
@@ -56,15 +65,22 @@ impl<'a> Document<'a> {
             EncodingMode::Sniff => encoding::decode(input),
             EncodingMode::Explicit(encoding) => encoding::decode_with(input, encoding),
             EncodingMode::Utf8 => {
-                encoding::validate_utf8(input).map_err(|_| ParseError::InvalidUtf8)?;
-                encoding::Decoded {
-                    bytes: std::borrow::Cow::Borrowed(input),
-                    encoding: encoding_rs::UTF_8,
-                    errors: false,
-                }
+                encoding::decode_utf8(input).map_err(|_| ParseError::InvalidUtf8)?
             }
         };
         parse_inner(decoded, options.repair)
+    }
+
+    /// Parses already decoded UTF-8 text with the default [`RepairMode`].
+    pub fn parse_str(input: &'a str) -> Result<Self> {
+        Self::parse_str_with(input, RepairMode::default())
+    }
+
+    /// Parses already decoded UTF-8 text.
+    ///
+    /// A leading byte order mark is dropped, as it is for byte input.
+    pub fn parse_str_with(input: &'a str, repair: RepairMode) -> Result<Self> {
+        parse_inner(decode_text(input), repair)
     }
 }
 
@@ -74,20 +90,49 @@ impl Document<'static> {
         Self::parse_owned_with(input, ParseOptions::default())
     }
 
+    /// Parses `input` with explicit [`ParseOptions`], taking ownership of it.
     pub fn parse_owned_with(input: Vec<u8>, options: ParseOptions) -> Result<Self> {
         let decoded = match options.encoding {
             EncodingMode::Sniff => encoding::decode_owned(input),
             EncodingMode::Explicit(encoding) => encoding::decode_with_owned(input, encoding),
             EncodingMode::Utf8 => {
-                encoding::validate_utf8(&input).map_err(|_| ParseError::InvalidUtf8)?;
-                encoding::Decoded {
-                    bytes: std::borrow::Cow::Owned(input),
-                    encoding: encoding_rs::UTF_8,
-                    errors: false,
-                }
+                encoding::decode_utf8_owned(input).map_err(|_| ParseError::InvalidUtf8)?
             }
         };
         parse_inner(decoded, options.repair)
+    }
+
+    /// Parses owned UTF-8 text with the default [`RepairMode`].
+    pub fn parse_string(input: String) -> Result<Self> {
+        Self::parse_string_with(input, RepairMode::default())
+    }
+
+    /// Parses owned UTF-8 text.
+    ///
+    /// A leading byte order mark is dropped, as it is for byte input.
+    pub fn parse_string_with(input: String, repair: RepairMode) -> Result<Self> {
+        parse_inner(decode_text_owned(input), repair)
+    }
+}
+
+/// `str` input is UTF-8 by definition: skip the validation pass the byte
+/// decoders need.
+fn decode_text(input: &str) -> encoding::Decoded<'_> {
+    encoding::Decoded {
+        bytes: Cow::Borrowed(input.strip_prefix('\u{FEFF}').unwrap_or(input).as_bytes()),
+        encoding: encoding_rs::UTF_8,
+        errors: false,
+    }
+}
+
+fn decode_text_owned(mut input: String) -> encoding::Decoded<'static> {
+    if input.starts_with('\u{FEFF}') {
+        input.drain(..'\u{FEFF}'.len_utf8());
+    }
+    encoding::Decoded {
+        bytes: Cow::Owned(input.into_bytes()),
+        encoding: encoding_rs::UTF_8,
+        errors: false,
     }
 }
 
@@ -321,5 +366,16 @@ mod tests {
     fn ns_html_is_used_by_default() {
         let d = doc("<p>x");
         assert_eq!(d.node(1).namespace(), Namespace::HTML);
+    }
+
+    #[test]
+    fn str_input_drops_a_leading_bom() {
+        let d = Document::parse_str_with("\u{FEFF}<p>hi</p>", RepairMode::Spec).unwrap();
+        assert_eq!(d.input.as_ref(), b"<p>hi</p>");
+        assert_eq!(text_content(&d, 4), "hi");
+
+        let owned = Document::parse_string("\u{FEFF}<p>hi</p>".to_owned()).unwrap();
+        assert_eq!(owned.input.as_ref(), b"<p>hi</p>");
+        assert_eq!(owned.encoding, encoding_rs::UTF_8);
     }
 }

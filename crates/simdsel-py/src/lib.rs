@@ -15,6 +15,7 @@ use simdhtml::document::node::NodeKind;
 use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
 use simdsel::document::Document;
 use simdsel::error::DropError;
+use simdsel::select::Select;
 use simdsel::selection::{Node, Selection};
 use simdsel::xpath::value::RefKind;
 
@@ -89,10 +90,7 @@ impl PyNode {
         };
         let doc = Document::parse_owned_with(
             body.to_vec(),
-            ParseOptions {
-                repair: repair_mode(mode)?,
-                encoding,
-            },
+            ParseOptions::new(encoding, repair_mode(mode)?),
         )
         .map_err(parse_err)?;
         Ok(Self {
@@ -113,15 +111,16 @@ impl PyNode {
     #[pyo3(signature = (text, mode=None, encoding=None))]
     fn parse_text(text: &str, mode: Option<&str>, encoding: Option<&str>) -> PyResult<Self> {
         let repair = repair_mode(mode)?;
-        let (bytes, encoding) = match explicit_encoding(encoding)? {
-            Some(encoding) => (
+        let doc = match explicit_encoding(encoding)? {
+            // parsel lets an explicit encoding re-interpret already decoded
+            // text, so round-trip through that charset.
+            Some(encoding) => Document::parse_owned_with(
                 encoding.encode(text).0.into_owned(),
-                EncodingMode::Explicit(encoding),
+                ParseOptions::new(EncodingMode::Explicit(encoding), repair),
             ),
-            None => (text.as_bytes().to_vec(), EncodingMode::Utf8),
-        };
-        let doc = Document::parse_owned_with(bytes, ParseOptions { repair, encoding })
-            .map_err(parse_err)?;
+            None => Document::parse_string_with(text.to_owned(), repair),
+        }
+        .map_err(parse_err)?;
         Ok(Self {
             item: Item::Node(doc.root()),
         })

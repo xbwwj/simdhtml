@@ -1,4 +1,21 @@
 //! CSS selector parsing, evaluation, and result projection.
+//!
+//! Selectors use CSS syntax, including combinators, attribute predicates,
+//! pseudo-classes, and `:scope`, and add two extraction pseudo-elements:
+//!
+//! - `::text` selects the text content of the matched elements.
+//! - `::attr(name)` selects the value of the `name` attribute.
+//!
+//! These are parsel extensions, not standard CSS pseudo-elements.
+//!
+//! [`Select::css`](crate::prelude::Select::css) evaluates a selector into a
+//! [`Selection`](crate::selection::Selection).
+//! [`Document::css_as`](crate::document::Document::css_as) and
+//! [`Selection::css_as`](crate::selection::Selection::css_as) instead project
+//! the matches as [`Count`](projection::Count), [`Html`](projection::Html), or
+//! [`Texts`](projection::Texts).
+//!
+//! [`Selector`] compiles a selector for reuse across documents.
 
 pub(crate) mod ast;
 pub(crate) mod cache;
@@ -6,6 +23,9 @@ pub(crate) mod eval;
 pub(crate) mod parser;
 pub mod projection;
 pub(crate) mod select;
+pub(crate) mod selector;
+
+pub use selector::Selector;
 
 #[cfg(test)]
 mod tests {

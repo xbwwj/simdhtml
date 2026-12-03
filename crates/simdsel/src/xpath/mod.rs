@@ -30,6 +30,11 @@ impl XPath {
     }
 
     /// Evaluates the expression against `doc`.
+    ///
+    /// Evaluation sees the raw document, including nodes dropped through
+    /// [`Selection::drop`](crate::selection::Selection::drop). Use
+    /// [`Select::xpath`](crate::prelude::Select::xpath) for the mutation-aware
+    /// view.
     pub fn eval(&self, doc: &Document<'_>) -> Result<Value, Error> {
         eval::evaluate(doc, &self.expr).map_err(Error::XPath)
     }

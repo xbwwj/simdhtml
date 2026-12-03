@@ -44,7 +44,7 @@ impl QueryCache {
         }
     }
 
-    pub(super) fn detached(&self) -> Option<&BitSet> {
+    pub(crate) fn detached(&self) -> Option<&BitSet> {
         self.detached.as_ref()
     }
 

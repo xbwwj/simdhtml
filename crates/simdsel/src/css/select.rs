@@ -1,7 +1,9 @@
 use std::borrow::Cow;
 
-use simdhtml::document::Document;
+use simdhtml::document::Document as RawDocument;
 
+use crate::bitset::BitSet;
+use crate::document::Document;
 use crate::error::Result;
 use crate::record::{MatchKind, MatchRecord};
 
@@ -12,7 +14,7 @@ use super::projection::Projection;
 
 /// Selects all elements matching `selector`, in document order.
 #[cfg(test)]
-pub fn select(doc: &Document<'_>, selector: &SelectorList) -> Result<Vec<MatchRecord>> {
+pub fn select(doc: &RawDocument<'_>, selector: &SelectorList) -> Result<Vec<MatchRecord>> {
     let cache = QueryCache::root();
     let ctx = Eval::new(doc, &cache);
     ctx.select(selector, None)
@@ -20,7 +22,7 @@ pub fn select(doc: &Document<'_>, selector: &SelectorList) -> Result<Vec<MatchRe
 
 /// Selects within `roots` using a chain-local cache.
 pub fn select_within_cache(
-    doc: &Document<'_>,
+    doc: &RawDocument<'_>,
     selector: &SelectorList,
     roots: &[u32],
     cache: &QueryCache,
@@ -28,9 +30,24 @@ pub fn select_within_cache(
     Eval::new(doc, cache).select(selector, Some(roots))
 }
 
+/// Evaluates a projection within `roots` using the document's query cache.
+pub(crate) fn project<'a, P: Projection>(
+    doc: &'a Document<'_>,
+    selector: &SelectorList,
+    roots: &[u32],
+) -> Result<P::Output<'a>> {
+    if roots.is_empty() {
+        let empty = BitSet::new_empty(doc.as_raw().nodes.len());
+        return P::finish(doc.as_raw(), selector, empty);
+    }
+    let detached = doc.mutation_cache(roots);
+    let cache = detached.as_ref().unwrap_or_else(|| doc.cache());
+    select_as_within_cache::<P>(doc.as_raw(), selector, roots, cache)
+}
+
 /// Evaluates a projection within `roots` using a chain-local cache.
 pub fn select_as_within_cache<'a, P: Projection>(
-    doc: &'a Document<'_>,
+    doc: &'a RawDocument<'_>,
     selector: &SelectorList,
     roots: &[u32],
     cache: &QueryCache,
@@ -41,7 +58,7 @@ pub fn select_as_within_cache<'a, P: Projection>(
 }
 
 /// Extracts the text/HTML represented by a match record.
-pub fn extract<'a>(doc: &'a Document<'_>, record: &MatchRecord) -> Cow<'a, str> {
+pub fn extract<'a>(doc: &'a RawDocument<'_>, record: &MatchRecord) -> Cow<'a, str> {
     match record.kind {
         MatchKind::Element => {
             let bytes = crate::dom::outer_html(doc, record.node);

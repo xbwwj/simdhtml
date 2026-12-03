@@ -1,63 +1,68 @@
-//! Fast CSS and XPath selection over HTML.
+//! # simdsel
 //!
-//! ```
+//! Fast HTML querying and data extraction with CSS selectors and XPath 1.0.
+//!
+//! `simdsel` parses HTML documents, queries their contents, and extracts
+//! structured data. It combines a SIMD-accelerated HTML parser with CSS and
+//! XPath query engines.
+//!
+//! - [`Document`](crate::document::Document) parses and queries HTML documents.
+//! - [`Selection`](crate::selection::Selection) holds query results.
+//! - [`Node`](crate::selection::Node) is a handle to one node.
+//! - [`Select`](crate::prelude::Select) provides the CSS and XPath query methods
+//!   shared by all three.
+//! - [`Selector`](crate::prelude::Selector) compiles a CSS selector for reuse.
+//!
+//! ## Getting started
+//!
+//! Parse a document, query its contents, and extract values:
+//!
+//! ```rust
 //! use simdsel::prelude::{Document, Select};
 //!
-//! let html = r#"<div class="item"><h2>First &amp; best</h2><a href="/one">one</a></div>"#;
+//! # fn main() -> Result<(), simdsel::error::Error> {
+//! let html = r#"
+//!     <article class="post">
+//!         <h2>Rust &amp; HTML</h2>
+//!         <a href="/posts/1">Read more</a>
+//!     </article>
+//! "#;
 //!
-//! let doc = Document::parse_text(html)?;
-//! assert_eq!(doc.css(".item h2::text")?.get(), Some("First & best".into()));
-//! assert_eq!(doc.css("a::attr(href)")?.get(), Some("/one".into()));
-//! assert_eq!(doc.xpath("//div/@class")?.get(), Some("item".into()));
-//! # Ok::<(), simdsel::error::Error>(())
+//! let document = Document::parse_str(html)?;
+//!
+//! let title = document.css(".post h2::text")?;
+//! let link = document.css(".post a::attr(href)")?;
+//!
+//! assert_eq!(title.get().as_deref(), Some("Rust & HTML"));
+//! assert_eq!(link.get().as_deref(), Some("/posts/1"));
+//! # Ok(())
+//! # }
 //! ```
 //!
-//! # Selecting
+//! ## Querying documents
 //!
-//! [`Document`] is the parsed document. [`Select::css`] and [`Select::xpath`]
-//! return a [`Selection`], and selecting from a `Selection` searches inside its
-//! element nodes. Results are in document order; the roots themselves are not
-//! matched unless you use `:scope`.
+//! CSS selectors and XPath expressions operate on the same document. Use CSS
+//! for familiar element selection and XPath for expression-based navigation
+//! and extraction.
 //!
-//! ```
-//! use simdsel::prelude::{Document, Select};
+//! See [`css`] and [`xpath`] for the supported syntax and query APIs.
 //!
-//! let html = r#"<ul><li><b>1</b></li><li><b>2</b></li></ul>"#;
-//! let items = Document::parse_text(html)?.css("li")?;
+//! ## Parsing configuration
 //!
-//! assert_eq!(items.len(), 2);
-//! assert_eq!(items.css("b::text")?.getall(), vec!["1", "2"]);
-//! # Ok::<(), simdsel::error::Error>(())
-//! ```
+//! Byte input is configurable through [`ParseOptions`](crate::prelude::ParseOptions):
 //!
-//! Two pseudo-elements are part of the extraction language rather than standard
-//! CSS: `::text` selects text content and `::attr(name)` selects an attribute
-//! value.
+//! - [`EncodingMode`](crate::prelude::EncodingMode) controls input decoding, and
+//! - [`RepairMode`](crate::prelude::RepairMode) controls tree construction.
 //!
-//! | Method | Result |
-//! | --- | --- |
-//! | [`get`](Selection::get) / [`getall`](Selection::getall) | first / all result strings |
-//! | [`text`](Selection::text) / [`texts`](Selection::texts) | first / all text contents |
-//! | [`attrib`](Selection::attrib) | attributes of the first element |
-//! | [`len`](Selection::len) / [`is_empty`](Selection::is_empty) | number of results |
-//! | [`split`](Selection::split) | one single-node selection per result |
-//! | [`css_count`](Document::css_count) | count without materializing results |
+//! Text that is already UTF-8 takes only a [`RepairMode`](crate::prelude::RepairMode),
+//! since it needs neither decoding nor validation.
 //!
-//! For an element, `get()` is the original source slice, not a re-serialization.
-//! Text and attribute results are decoded.
-//!
-//! # Compatibility
-//!
-//! simdsel follows the HTML specification and CSS/XPath standards rather than
-//! lxml's tree and serialization. The deliberate differences from parsel are
-//! listed in [compatibility.md].
-//!
-//! [compatibility.md]: https://github.com/xbwwj/simdhtml/blob/main/crates/simdsel-py/docs/compatibility.md
+//! See [`Document`](crate::document::Document#parsing) for the parsing methods.
 
 mod bitset;
 mod dom;
 mod record;
-mod select;
+pub mod select;
 mod simd;
 
 pub mod css;
@@ -69,10 +74,11 @@ pub mod xpath;
 pub mod prelude {
     pub use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
 
+    pub use crate::css::Selector;
     pub use crate::css::projection::{Count, Html, Projection, Texts};
     pub use crate::document::Document;
     pub use crate::error::{DropError, Error, Result};
-    pub use crate::select::{Select, Selector};
+    pub use crate::select::Select;
     pub use crate::selection::{Node, Selection};
     pub use crate::xpath::XPath;
     pub use crate::xpath::value::{NodeRef, RefKind, Value};
