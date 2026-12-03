@@ -39,6 +39,8 @@ engines run the full corpus.
 
 ```sh
 uv add simdsel
+# or pip
+pip install simdsel
 ```
 
 ```python
