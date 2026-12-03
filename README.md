@@ -8,7 +8,7 @@ Parsing has been a huge bottleneck for large-scale web crawlers. simdhtml brings
 - **Drop-in Replacement**: Migrate from parsel by changing a single line of code.
 - **Standards**: 98% WPT conformance in spec mode, while remaining significantly faster.
 - **Automatic**: Adapt to available CPU features at runtime. No configuration needed.
-- **Reliable**: Built in Rust, with `unsafe` strictly confined to low-level SIMD intrinsics.
+- **Reliable**: Built in Rust, with `unsafe` restricted to low-level SIMD intrinsics.
 
 [![PyPI](https://img.shields.io/pypi/v/simdsel?logo=pypi&logoColor=white&color=3775A9)](https://pypi.org/project/simdsel/)
 [![crates.io simdsel](https://img.shields.io/crates/v/simdsel?logo=rust)](https://crates.io/crates/simdsel)
