@@ -301,7 +301,7 @@ pub(super) struct SpecTree<'a> {
     /// Markup scan regions, sorted by start.  A raw text element's region may reach
     /// past the end tag that tree construction found (`</script` without a
     /// `>`), and those bytes are *dropped*, so the rescan needs the region end.
-    regions: &'a [crate::markup::region::OpaqueRegion],
+    regions: &'a [crate::scanner::region::Region],
     nodes: Vec<Node>,
     stack: Vec<u32>,
     mode: Mode,
@@ -366,7 +366,7 @@ type TreeResult = (
 pub(super) fn build(
     input: &[u8],
     tokens: &Tokens,
-    index: &MarkupIndex,
+    index: &ScanOutput,
     mode: RepairMode,
     builder: &mut TreeBuilder,
 ) -> TreeResult {
@@ -417,10 +417,10 @@ pub(super) fn build(
         .opaque_regions
         .iter()
         .filter_map(|region| match region.kind {
-            crate::markup::region::RegionKind::Comment => {
+            crate::scanner::region::RegionKind::Comment => {
                 Some((region.span.start, region.span.end, false))
             }
-            crate::markup::region::RegionKind::Doctype => {
+            crate::scanner::region::RegionKind::Doctype => {
                 Some((region.span.start, region.span.end, true))
             }
             _ => None,
@@ -433,7 +433,7 @@ pub(super) fn build(
     let mut cdatas: Vec<(u32, u32)> = index
         .opaque_regions
         .iter()
-        .filter(|region| region.kind == crate::markup::region::RegionKind::Cdata)
+        .filter(|region| region.kind == crate::scanner::region::RegionKind::Cdata)
         .map(|region| (region.span.start, region.span.end))
         .collect();
     cdatas.sort_unstable();
@@ -578,7 +578,7 @@ pub(super) fn build(
 fn build_without_repair(
     input: &[u8],
     tokens: &Tokens,
-    index: &MarkupIndex,
+    index: &ScanOutput,
     builder: &mut TreeBuilder,
 ) -> (DocumentFlags, Vec<Diagnostic>) {
     let mut stack: Vec<u32> = Vec::new();
@@ -908,9 +908,9 @@ impl SpecTree<'_> {
                 // the `in body` character rules, which *reconstruct the active
                 // formatting elements* first (`<table><a>1<td>2</td>3` puts `3`
                 // in a rebuilt `a`, and that `a` is fostered too).
-                self.foster_and_insert_text(&TextRun {
+                self.foster_and_insert_text(&TextSpan {
                     span: span.clone(),
-                    raw_text: raw,
+                    decode_character_references: !raw,
                 });
             } else {
                 self.insert_text(span, raw);
@@ -3369,16 +3369,16 @@ impl SpecTree<'_> {
     /// `reconstruct_afe` runs *first* and its clones are fostered too; once the
     /// current node is no longer a table part, the characters go inside the
     /// clone instead of next to the table.
-    fn foster_and_insert_text(&mut self, run: &TextRun) {
+    fn foster_and_insert_text(&mut self, run: &TextSpan) {
         if self.text_clears_frameset(run) {
             self.frameset_ok = false;
         }
         self.foster_next_insert = true;
         self.reconstruct_afe();
         if self.foster_target() {
-            self.foster_insert_text(run.span.clone(), run.raw_text);
+            self.foster_insert_text(run.span.clone(), !run.decode_character_references);
         } else {
-            self.insert_text(run.span.clone(), run.raw_text);
+            self.insert_text(run.span.clone(), !run.decode_character_references);
         }
         self.foster_next_insert = false;
     }
@@ -3390,7 +3390,7 @@ impl SpecTree<'_> {
     /// "any other character token").  A run that needs character-reference or
     /// NUL handling is decoded, which only costs anything when a `&` or a NUL
     /// byte is actually present.
-    fn text_clears_frameset(&self, run: &TextRun) -> bool {
+    fn text_clears_frameset(&self, run: &TextSpan) -> bool {
         let bytes = &self.input[run.span.start as usize..run.span.end as usize];
         let is_space = |b: &u8| matches!(*b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c);
         if !bytes.contains(&b'&') && !bytes.contains(&0) {
@@ -3403,15 +3403,15 @@ impl SpecTree<'_> {
             .any(|c| c != '\0' && !matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}'))
     }
 
-    fn process_text(&mut self, run: TextRun) {
+    fn process_text(&mut self, run: TextSpan) {
         // `pre`/`listing`: "If the next token is a U+000A LINE FEED character
         // token, ignore that token."
         let run = if std::mem::take(&mut self.skip_next_newline) {
             let skip = self.leading_newline_len(run.span.start as usize);
             if skip > 0 {
-                TextRun {
+                TextSpan {
                     span: run.span.start + skip as u32..run.span.end,
-                    raw_text: run.raw_text,
+                    decode_character_references: run.decode_character_references,
                 }
             } else {
                 run
@@ -3453,7 +3453,7 @@ impl SpecTree<'_> {
         // (plaintext, CDATA inside a foreign element) are the tokenizer's own
         // states and keep their NULs, so the run is split only for the plain
         // case and `Document::text` decides the rest.
-        if self.mode != Mode::Text && !self.in_foreign() && !run.raw_text {
+        if self.mode != Mode::Text && !self.in_foreign() && run.decode_character_references {
             let bytes = &self.input[run.span.start as usize..run.span.end as usize];
             if bytes.contains(&0) {
                 let mut start = run.span.start;
@@ -3461,18 +3461,18 @@ impl SpecTree<'_> {
                     let at = run.span.start + offset as u32;
                     if byte == 0 {
                         if start < at {
-                            self.process_text(TextRun {
+                            self.process_text(TextSpan {
                                 span: start..at,
-                                raw_text: run.raw_text,
+                                decode_character_references: run.decode_character_references,
                             });
                         }
                         start = at + 1;
                     }
                 }
                 if start < run.span.end {
-                    self.process_text(TextRun {
+                    self.process_text(TextSpan {
                         span: start..run.span.end,
-                        raw_text: run.raw_text,
+                        decode_character_references: run.decode_character_references,
                     });
                 }
                 return;
@@ -3495,7 +3495,10 @@ impl SpecTree<'_> {
             0
         };
         if skip > 0 {
-            self.insert_text(run.span.start + skip as u32..run.span.end, run.raw_text);
+            self.insert_text(
+                run.span.start + skip as u32..run.span.end,
+                !run.decode_character_references,
+            );
             return;
         }
         // Bounded: a mode handler that changes neither the mode nor the tree
@@ -3514,9 +3517,9 @@ impl SpecTree<'_> {
                         .take_while(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
                         .count();
                     if lead > 0 {
-                        let rest = TextRun {
+                        let rest = TextSpan {
                             span: run.span.start + lead as u32..run.span.end,
-                            raw_text: run.raw_text,
+                            decode_character_references: run.decode_character_references,
                         };
                         self.process_text(rest);
                         return;
@@ -3546,7 +3549,7 @@ impl SpecTree<'_> {
                     }
                     // Characters reconstruct the formatting elements first.
                     self.reconstruct_afe();
-                    self.insert_text(run.span, run.raw_text);
+                    self.insert_text(run.span, !run.decode_character_references);
                     return;
                 }
                 Mode::InHead => {
@@ -3560,15 +3563,18 @@ impl SpecTree<'_> {
                         .take_while(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
                         .count();
                     if ws > 0 {
-                        self.insert_text(run.span.start..run.span.start + ws as u32, run.raw_text);
+                        self.insert_text(
+                            run.span.start..run.span.start + ws as u32,
+                            !run.decode_character_references,
+                        );
                         if ws == bytes.len() {
                             return;
                         }
                         self.pop_current();
                         self.mode = Mode::AfterHead;
-                        self.process_text(TextRun {
+                        self.process_text(TextSpan {
                             span: run.span.start + ws as u32..run.span.end,
-                            raw_text: run.raw_text,
+                            decode_character_references: run.decode_character_references,
                         });
                         return;
                     }
@@ -3577,7 +3583,7 @@ impl SpecTree<'_> {
                 }
                 Mode::AfterHead => {
                     if whitespace {
-                        self.insert_text(run.span, run.raw_text);
+                        self.insert_text(run.span, !run.decode_character_references);
                         return;
                     }
                     let at = run.span.start;
@@ -3592,7 +3598,7 @@ impl SpecTree<'_> {
                         // whitespace still goes to the `html` element (after
                         // body) or the Document (after after body).
                         self.reconstruct_afe();
-                        self.insert_text(run.span, run.raw_text);
+                        self.insert_text(run.span, !run.decode_character_references);
                         return;
                     }
                     // Anything else: parse error; switch to in body and
@@ -3606,7 +3612,7 @@ impl SpecTree<'_> {
                         self.frameset_ok = false;
                     }
                     self.reconstruct_afe();
-                    self.insert_text(run.span, run.raw_text);
+                    self.insert_text(run.span, !run.decode_character_references);
                     return;
                 }
                 Mode::InFrameset | Mode::AfterFrameset | Mode::AfterAfterFrameset => {
@@ -3624,7 +3630,10 @@ impl SpecTree<'_> {
                             .count();
                         if ws > 0 {
                             let from = run.span.start + start as u32;
-                            self.insert_text(from..from + ws as u32, run.raw_text);
+                            self.insert_text(
+                                from..from + ws as u32,
+                                !run.decode_character_references,
+                            );
                         }
                         start += ws;
                         let skip = bytes[start..]
@@ -3646,20 +3655,23 @@ impl SpecTree<'_> {
                         .take_while(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
                         .count();
                     if ws > 0 && ws < bytes.len() {
-                        self.insert_text(run.span.start..run.span.start + ws as u32, run.raw_text);
+                        self.insert_text(
+                            run.span.start..run.span.start + ws as u32,
+                            !run.decode_character_references,
+                        );
                         if self.is(self.current(), b"colgroup") {
                             self.pop_current();
                             self.mode = Mode::InTable;
                         }
                         let rest = run.span.start + ws as u32..run.span.end;
-                        self.process_text(TextRun {
+                        self.process_text(TextSpan {
                             span: rest,
-                            raw_text: run.raw_text,
+                            decode_character_references: run.decode_character_references,
                         });
                         return;
                     }
                     if whitespace {
-                        self.insert_text(run.span, run.raw_text);
+                        self.insert_text(run.span, !run.decode_character_references);
                         return;
                     }
                     // "Anything else": pop the colgroup, switch to in table and
@@ -3678,7 +3690,7 @@ impl SpecTree<'_> {
                 }
                 Mode::InHeadNoscript => {
                     if whitespace {
-                        self.insert_text(run.span, run.raw_text);
+                        self.insert_text(run.span, !run.decode_character_references);
                         return;
                     }
                     // "Anything else": pop the noscript, go back to in head and
@@ -3688,7 +3700,7 @@ impl SpecTree<'_> {
                         self.mode = Mode::InHead;
                         continue;
                     }
-                    self.insert_text(run.span, run.raw_text);
+                    self.insert_text(run.span, !run.decode_character_references);
                     return;
                 }
                 Mode::InTable | Mode::InTableBody | Mode::InRow => {
@@ -3696,7 +3708,8 @@ impl SpecTree<'_> {
                         // "Set the pending table character tokens to an empty
                         // list, switch to in table text, reprocess."
                         self.table_text_return = self.mode;
-                        self.table_text.push((run.span, run.raw_text));
+                        self.table_text
+                            .push((run.span, !run.decode_character_references));
                         self.mode = Mode::InTableText;
                     } else {
                         // The current node is not a table part (e.g. an element
@@ -3708,11 +3721,12 @@ impl SpecTree<'_> {
                     return;
                 }
                 Mode::InTableText => {
-                    self.table_text.push((run.span, run.raw_text));
+                    self.table_text
+                        .push((run.span, !run.decode_character_references));
                     return;
                 }
                 _ => {
-                    self.insert_text(run.span, run.raw_text);
+                    self.insert_text(run.span, !run.decode_character_references);
                     return;
                 }
             }
@@ -3748,9 +3762,9 @@ impl SpecTree<'_> {
                 }
                 return end;
             }
-            Kind::Text => builder.insert_characters(TextRun {
+            Kind::Text => builder.insert_characters(TextSpan {
                 span: node.span.clone(),
-                raw_text: node.raw_text,
+                decode_character_references: !node.raw_text,
             }),
             Kind::Comment | Kind::Doctype => {
                 builder.insert_comment(node.span.clone(), matches!(node.kind, Kind::Doctype))

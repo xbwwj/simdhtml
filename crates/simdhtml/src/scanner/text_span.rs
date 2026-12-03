@@ -3,11 +3,12 @@ use std::ops::Range;
 use super::ScanOutput;
 use super::region::Region;
 
-/// A text run between tags.
+/// A text span between tags.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct TextSpan {
     pub span: Range<u32>,
-    /// Content of a raw text element: character references are not decoded.
+    /// Whether character references are decoded.  Raw text elements keep them
+    /// verbatim; ordinary character data decodes them.
     pub decode_character_references: bool,
 }
 
@@ -140,15 +141,18 @@ impl Iterator for TextRuns<'_> {
         {
             self.raw_cursor += 1;
         }
-        let raw_text = self.raw_cursor < self.index.opaque_regions.len()
-            && self.index.opaque_regions[self.raw_cursor].span.start <= run.start
-            && self.index.opaque_regions[self.raw_cursor].span.end >= run.end
-            && !self.index.opaque_regions[self.raw_cursor]
-                .kind
-                .decodes_character_references();
+        let decode_character_references = self
+            .index
+            .opaque_regions
+            .get(self.raw_cursor)
+            .is_none_or(|region| {
+                !(region.span.start <= run.start
+                    && region.span.end >= run.end
+                    && !region.kind.decodes_character_references())
+            });
         Some(TextSpan {
             span: run,
-            decode_character_references: raw_text,
+            decode_character_references,
         })
     }
 }
@@ -171,7 +175,7 @@ mod tests {
         let input = "<script>a &amp; <b></script><p>x</p>";
         let index = crate::scanner::scan(input.as_bytes()).unwrap();
         let texts: Vec<_> = TextRuns::new(&index).collect();
-        assert!(texts[0].decode_character_references);
-        assert!(!texts[1].decode_character_references);
+        assert!(!texts[0].decode_character_references);
+        assert!(texts[1].decode_character_references);
     }
 }

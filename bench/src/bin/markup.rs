@@ -4,7 +4,7 @@
 //! cargo run --release -p simdhtml-bench --bin markup
 //! ```
 
-use simdhtml::markup::scan;
+use simdhtml::scanner::scan;
 
 use bench::utils::{Args, Engine, Report};
 use corpus::Dataset;

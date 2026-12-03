@@ -7,13 +7,13 @@ use crate::document::namespace::Namespace;
 use crate::document::tag::TagTable;
 use crate::document::tape::{NodeRecordInit, NodeTape};
 use crate::document::{NONE, ROOT};
-use crate::markup::MarkupFlags;
 use crate::parse::RepairMode;
+use crate::scanner::ScanFlags;
 
 mod spec;
 mod tag_sets;
-use crate::markup::MarkupIndex;
-use crate::markup::text_runs::{TextRun, TextRuns};
+use crate::scanner::ScanOutput;
+use crate::scanner::text_span::{TextRuns, TextSpan};
 use crate::tokenizer::{TagKind, TagToken, Tokens};
 /// SVG names the specification adjusts to camelCase; the 1-based index is what
 /// [`crate::document::Document::tag_name_override`] stores.
@@ -199,7 +199,7 @@ fn raw_mode_namespace(name: &[u8]) -> Namespace {
 
 pub(crate) fn build_with<'a>(
     input: std::borrow::Cow<'a, [u8]>,
-    index: &MarkupIndex,
+    index: &ScanOutput,
     mut tokens: Tokens,
     mode: RepairMode,
 ) -> Document<'a> {
@@ -301,7 +301,7 @@ pub(crate) fn build_with<'a>(
         tokens.tags[dest as usize].attr_range = start..end;
     }
 
-    let mut flags = normal_flags | map_markup_flags(index.flags);
+    let mut flags = normal_flags | map_scan_flags(index.flags);
     if diagnostics
         .iter()
         .any(|diagnostic| diagnostic.kind == DiagnosticKind::UnexpectedEndTag)
@@ -359,27 +359,27 @@ pub(crate) fn build_with<'a>(
     }
 }
 
-fn map_markup_flags(flags: MarkupFlags) -> DocumentFlags {
+fn map_scan_flags(flags: ScanFlags) -> DocumentFlags {
     let mut out = DocumentFlags::empty();
-    if flags.contains(MarkupFlags::UNBALANCED_TAG) {
+    if flags.contains(ScanFlags::UNBALANCED_TAG) {
         out |= DocumentFlags::UNBALANCED_TAG;
     }
-    if flags.contains(MarkupFlags::NEEDS_FALLBACK) {
+    if flags.contains(ScanFlags::NEEDS_FALLBACK) {
         out |= DocumentFlags::NEEDS_FALLBACK;
     }
-    if flags.contains(MarkupFlags::EOF_IN_TAG) {
+    if flags.contains(ScanFlags::EOF_IN_TAG) {
         out |= DocumentFlags::EOF_IN_TAG;
     }
-    if flags.contains(MarkupFlags::EOF_IN_COMMENT) {
+    if flags.contains(ScanFlags::EOF_IN_COMMENT) {
         out |= DocumentFlags::EOF_IN_COMMENT;
     }
-    if flags.contains(MarkupFlags::EOF_IN_DOCTYPE) {
+    if flags.contains(ScanFlags::EOF_IN_DOCTYPE) {
         out |= DocumentFlags::EOF_IN_DOCTYPE;
     }
-    if flags.contains(MarkupFlags::EOF_IN_RAW_TEXT) {
+    if flags.contains(ScanFlags::EOF_IN_RAW_TEXT) {
         out |= DocumentFlags::EOF_IN_RAW_TEXT;
     }
-    if flags.contains(MarkupFlags::EOF_IN_CDATA) {
+    if flags.contains(ScanFlags::EOF_IN_CDATA) {
         out |= DocumentFlags::EOF_IN_CDATA;
     }
     out
@@ -488,11 +488,13 @@ impl TreeBuilder {
     }
 
     /// Appends a text node.
-    fn insert_characters(&mut self, run: TextRun) {
+    fn insert_characters(&mut self, run: TextSpan) {
         let parent = *self.stack.last().expect("root is always open");
-        let id = self
-            .nodes
-            .push(NodeRecordInit::text(run.span, parent, run.raw_text));
+        let id = self.nodes.push(NodeRecordInit::text(
+            run.span,
+            parent,
+            !run.decode_character_references,
+        ));
         self.append_child(parent, id);
     }
 
@@ -582,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn markup_eof_flags_map_one_to_one() {
+    fn scan_eof_flags_map_one_to_one() {
         let doc = crate::document::Document::parse(b"<!-- x").unwrap();
         assert!(doc.flags.contains(DocumentFlags::EOF_IN_COMMENT));
         assert!(!doc.flags.contains(DocumentFlags::NEEDS_FALLBACK));

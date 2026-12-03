@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::markup::MarkupIndex;
+use crate::scanner::ScanOutput;
 use crate::tag_code::TagCode;
 
 /// A parsed tag: span, kind and the attribute range it owns.
@@ -44,7 +44,7 @@ pub(crate) struct Tokens {
 
 /// Cuts every tag span into tokens.  Attributes keep raw key/value spans: no
 /// decoding, lowercasing or interning.
-pub(crate) fn tokenize(input: &[u8], index: &MarkupIndex) -> Tokens {
+pub(crate) fn tokenize(input: &[u8], index: &ScanOutput) -> Tokens {
     let mut out = Tokens {
         tags: Vec::with_capacity(index.tag_open.len()),
         tag_name_start: Vec::with_capacity(index.tag_open.len()),
@@ -249,10 +249,10 @@ fn is_name_delimiter(b: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::markup::MarkupIndex;
+    use crate::scanner::ScanOutput;
 
-    fn tok(input: &str) -> (Tokens, MarkupIndex) {
-        let index = crate::markup::scan(input.as_bytes()).unwrap();
+    fn tok(input: &str) -> (Tokens, ScanOutput) {
+        let index = crate::scanner::scan(input.as_bytes()).unwrap();
         let t = tokenize(input.as_bytes(), &index);
         (t, index)
     }

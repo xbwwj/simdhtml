@@ -2,7 +2,7 @@ use encoding_rs::Encoding;
 
 use crate::document::Document;
 use crate::error::{ParseError, Result};
-use crate::{encoding, markup, tokenizer, tree_builder};
+use crate::{encoding, scanner, tokenizer, tree_builder};
 
 /// Everything that changes how bytes become a [`Document`].
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -87,7 +87,7 @@ impl Document<'static> {
 }
 
 fn parse_inner(decoded: encoding::Decoded<'_>, repair: RepairMode) -> Result<Document<'_>> {
-    let index = markup::scan(&decoded.bytes)?;
+    let index = scanner::scan(&decoded.bytes)?;
     let tokens = tokenizer::tokenize(&decoded.bytes, &index);
     let mut doc = tree_builder::build_with(decoded.bytes, &index, tokens, repair);
 
