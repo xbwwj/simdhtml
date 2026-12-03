@@ -5,8 +5,7 @@
 //! cargo run --release -p bench --bin select -- --quick
 //! ```
 
-use simdhtml::document::Document;
-use simdsel::prelude::Document as SelDocument;
+use simdsel::prelude::Document;
 
 use bench::utils::{Args, Engine, Report};
 use corpus::Dataset;
@@ -23,9 +22,8 @@ fn main() {
             name: "simdsel",
             stages: &["parse", "select"],
             func: Box::new(move |doc, bytes, t| {
-                let parsed = Document::parse(bytes).expect("parse");
+                let selector = Document::parse(bytes).expect("parse");
                 t.lap();
-                let selector = SelDocument::new(parsed);
                 let mut matches = 0usize;
                 if doc.queries.is_empty() {
                     for (_, queries) in &sets {

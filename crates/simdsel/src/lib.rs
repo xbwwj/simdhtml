@@ -5,7 +5,7 @@
 //!
 //! let html = r#"<div class="item"><h2>First &amp; best</h2><a href="/one">one</a></div>"#;
 //!
-//! let doc = Document::from_text(html)?;
+//! let doc = Document::parse_text(html)?;
 //! assert_eq!(doc.css(".item h2::text")?.get(), Some("First & best".into()));
 //! assert_eq!(doc.css("a::attr(href)")?.get(), Some("/one".into()));
 //! assert_eq!(doc.xpath("//div/@class")?.get(), Some("item".into()));
@@ -23,7 +23,7 @@
 //! use simdsel::prelude::{Document, Select};
 //!
 //! let html = r#"<ul><li><b>1</b></li><li><b>2</b></li></ul>"#;
-//! let items = Document::from_text(html)?.css("li")?;
+//! let items = Document::parse_text(html)?.css("li")?;
 //!
 //! assert_eq!(items.len(), 2);
 //! assert_eq!(items.css("b::text")?.getall(), vec!["1", "2"]);

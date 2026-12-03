@@ -8,7 +8,7 @@ use simdhtml::parse::{ParseOptions, RepairMode};
 use simdsel::prelude::*;
 
 fn selector(html: &str) -> Document<'_> {
-    Document::from_bytes_with(
+    Document::parse_with(
         html.as_bytes(),
         ParseOptions {
             repair: RepairMode::Spec,

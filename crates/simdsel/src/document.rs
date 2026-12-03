@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use simdhtml::document::Document as RawDocument;
-use simdhtml::parse::ParseOptions;
+use simdhtml::parse::{EncodingMode, ParseOptions};
 
 use crate::bitset::BitSet;
 use crate::css::cache::QueryCache;
@@ -91,6 +91,11 @@ struct DocumentInner<'a> {
 /// Cloning a `Document` is cheap and shares the parse. Queries are run with
 /// [`Select`](crate::Select); [`Selection`] and [`Node`] are views rooted in the
 /// document.
+///
+/// Input is either raw bytes ([`parse`](Document::parse), charset sniffed) or
+/// already decoded UTF-8 text ([`parse_text`](Document::parse_text), no
+/// sniffing). The `_owned` variants take the buffer over and yield a `'static`
+/// document.
 #[derive(Clone, Debug)]
 pub struct Document<'a> {
     inner: Rc<DocumentInner<'a>>,
@@ -131,47 +136,30 @@ impl<'a> Document<'a> {
         )?))
     }
 
-    /// Parses HTML bytes and returns a document selector (alias for
-    /// [`Document::parse`]).
-    pub fn from_bytes(input: &'a [u8]) -> Result<Self> {
-        Self::parse(input)
-    }
-
-    /// Parses HTML bytes with explicit options.
-    pub fn from_bytes_with(input: &'a [u8], options: ParseOptions) -> Result<Self> {
-        Self::parse_with(input, options)
-    }
-
-    /// Parses an owned buffer (alias for [`Document::parse_owned`]).
-    pub fn from_vec(input: Vec<u8>) -> Result<Document<'static>> {
-        Document::parse_owned(input)
-    }
-
-    /// Parses an owned buffer with explicit options.
-    pub fn from_vec_with(input: Vec<u8>, options: ParseOptions) -> Result<Document<'static>> {
-        Document::parse_owned_with(input, options)
-    }
-
     /// Parses already decoded UTF-8 text.
-    pub fn from_text(text: &'a str) -> Result<Self> {
-        Self::parse_with(
-            text.as_bytes(),
-            ParseOptions {
-                encoding: simdhtml::parse::EncodingMode::Utf8,
-                ..Default::default()
-            },
-        )
+    ///
+    /// A `<meta charset>` in the text is document data, not an encoding hint.
+    pub fn parse_text(text: &'a str) -> Result<Self> {
+        Self::parse_text_with(text, ParseOptions::default())
     }
 
-    /// Parses owned UTF-8 text.
-    pub fn from_string(text: String) -> Result<Document<'static>> {
-        Self::parse_owned_with(
-            text.into_bytes(),
-            ParseOptions {
-                encoding: simdhtml::parse::EncodingMode::Utf8,
-                ..Default::default()
-            },
-        )
+    /// Parses already decoded UTF-8 text with explicit options.
+    ///
+    /// [`ParseOptions::encoding`] is ignored; the input is already UTF-8.
+    pub fn parse_text_with(text: &'a str, options: ParseOptions) -> Result<Self> {
+        Self::parse_with(text.as_bytes(), as_utf8(options))
+    }
+
+    /// Parses owned UTF-8 text; the returned document is `'static`.
+    pub fn parse_text_owned(text: String) -> Result<Document<'static>> {
+        Document::parse_text_owned_with(text, ParseOptions::default())
+    }
+
+    /// Parses owned UTF-8 text with explicit options.
+    ///
+    /// [`ParseOptions::encoding`] is ignored; the input is already UTF-8.
+    pub fn parse_text_owned_with(text: String, options: ParseOptions) -> Result<Document<'static>> {
+        Document::parse_owned_with(text.into_bytes(), as_utf8(options))
     }
 
     /// The underlying simdhtml document.
@@ -237,6 +225,13 @@ impl<'a> Document<'a> {
 
     pub(crate) fn mutation_mut(&self) -> std::cell::RefMut<'_, MutationState> {
         self.inner.mutation.borrow_mut()
+    }
+}
+
+fn as_utf8(options: ParseOptions) -> ParseOptions {
+    ParseOptions {
+        encoding: EncodingMode::Utf8,
+        ..options
     }
 }
 

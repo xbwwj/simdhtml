@@ -13,7 +13,7 @@ const HTML: &str = r#"\
 </body></html>"#;
 
 fn root(input: &str) -> Document<'_> {
-    Document::from_text(input).expect("valid HTML")
+    Document::parse_text(input).expect("valid HTML")
 }
 
 #[test]
@@ -102,10 +102,10 @@ fn selector_owns_its_document() {
     let doc = Document::parse(html.as_bytes()).expect("parse");
     assert_eq!(doc.css("p::text").unwrap().get(), Some("hi".into()));
 
-    // `from_bytes` sniffs the encoding, `from_text` treats the input as UTF-8.
+    // `parse` sniffs the encoding, `parse_text` treats the input as UTF-8.
     let bytes = b"<meta charset=windows-1252><p class=x>caf\xE9</p>";
     assert_eq!(
-        Document::from_bytes(bytes)
+        Document::parse(bytes)
             .unwrap()
             .css("p::text")
             .unwrap()
@@ -116,7 +116,7 @@ fn selector_owns_its_document() {
 
 #[test]
 fn split_shares_the_document() {
-    let items = Document::from_text(HTML)
+    let items = Document::parse_text(HTML)
         .unwrap()
         .css(".item")
         .unwrap()
@@ -138,27 +138,27 @@ fn owned_entries_are_lifetime_free() {
     // The selectors take the buffer over, so they can outlive the caller that
     // produced it (this is what a fetch-then-extract function returns).
     fn fetch_bytes(body: Vec<u8>) -> Document<'static> {
-        Document::from_vec(body).expect("parse")
+        Document::parse_owned(body).expect("parse")
     }
     fn fetch_text(html: String) -> Document<'static> {
-        Document::from_string(html).expect("parse")
+        Document::parse_text_owned(html).expect("parse")
     }
 
-    // `from_vec` sniffs, so a declared legacy charset is honoured.
+    // `parse_owned` sniffs, so a declared legacy charset is honoured.
     let sniffed = fetch_bytes(b"<meta charset=windows-1252><p class=x>caf\xE9</p>".to_vec());
     assert_eq!(
         sniffed.css("p::text").unwrap().get(),
         Some("caf\u{e9}".into())
     );
 
-    // `from_string` takes the text as UTF-8 as it is: the `<meta>` is document
-    // data, not an encoding hint (sniffing valid UTF-8 as windows-1252 would
-    // give "caf\u{c3}\u{a9}").
+    // `parse_text_owned` takes the text as UTF-8 as it is: the `<meta>` is
+    // document data, not an encoding hint (sniffing valid UTF-8 as
+    // windows-1252 would give "caf\u{c3}\u{a9}").
     let decoded = fetch_text("<meta charset=windows-1252><p class=x>café</p>".to_string());
     assert_eq!(decoded.css("p::text").unwrap().get(), Some("café".into()));
 
     // Options still apply to owned input.
-    let spec = Document::from_vec_with(
+    let spec = Document::parse_owned_with(
         b"<p>x".to_vec(),
         ParseOptions {
             repair: RepairMode::Spec,
@@ -171,7 +171,7 @@ fn owned_entries_are_lifetime_free() {
 
 #[test]
 fn compiled_selector_and_node_handle() {
-    let doc = Document::from_text("<div><p>a</p><p>b</p></div>").unwrap();
+    let doc = Document::parse_text("<div><p>a</p><p>b</p></div>").unwrap();
     let selector = Selector::parse("p").unwrap();
 
     assert_eq!(selector.select(&doc).unwrap().len(), 2);

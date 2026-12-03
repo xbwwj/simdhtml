@@ -65,7 +65,7 @@ cargo add simdsel
 use simdsel::{Document, Select};
 
 fn main() -> Result<(), simdsel::Error> {
-    let doc = Document::from_text(
+    let doc = Document::parse_text(
         r#"<div class="item" data-id="1"><h2>First &amp; best</h2></div>"#,
     )?;
 

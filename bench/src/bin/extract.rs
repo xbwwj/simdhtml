@@ -7,9 +7,7 @@
 
 use std::collections::HashMap;
 
-use simdhtml::document::Document;
-use simdhtml::parse::{ParseOptions, RepairMode};
-use simdsel::Document as SelDocument;
+use simdsel::prelude::{Document, ParseOptions, RepairMode};
 
 use bench::utils::{Args, Engine, Report};
 use corpus::{Dataset, Doc};
@@ -61,7 +59,7 @@ fn main() {
                 name,
                 stages: &["parse", "select"],
                 func: Box::new(move |doc, bytes, t| {
-                    let parsed = Document::parse_with(
+                    let selector = Document::parse_with(
                         bytes,
                         ParseOptions {
                             repair,
@@ -70,7 +68,6 @@ fn main() {
                     )
                     .expect("parse");
                     t.lap();
-                    let selector = SelDocument::new(parsed);
                     let mut matches = 0usize;
                     for query in queries_for(doc, &sets) {
                         matches = matches.wrapping_add(selector.css_count(query).expect("select"));
