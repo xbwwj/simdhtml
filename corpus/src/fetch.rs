@@ -1,7 +1,4 @@
 // Download and derive the corpus inputs.
-//
-// Fetching lives here because this crate owns the layout of `corpus/`;
-// `cargo xtask data` decides when to run each step.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,6 +12,7 @@ use crate::{http, paths, size_bucket};
 
 const CRAWL: &str = "CC-MAIN-2026-43";
 const SEGMENT: &str = "1791170053823.21";
+
 // Four shards spread across the segment; the sizes pin the downloads so a
 // truncated file is rejected instead of silently skewing the corpus.
 const WARCS: [(&str, u64); 4] = [

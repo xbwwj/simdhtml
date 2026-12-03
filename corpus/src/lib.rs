@@ -1,10 +1,4 @@
 //! Benchmark and test corpora.
-//!
-//! `cargo xtask data` prepares both datasets on disk: Common Crawl documents
-//! are extracted from the downloaded WARC shards into `corpus/commoncrawl/html`,
-//! SWDE keeps one file per page under `corpus/swde/html`. Loading a corpus only
-//! reads the manifest and directory listing; document bytes are read on demand
-//! with [`Corpus::read_into`] so a 15 GiB corpus never has to be resident.
 
 mod cc;
 mod http;

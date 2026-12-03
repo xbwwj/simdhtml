@@ -1,10 +1,5 @@
-//! Preorder invariants and cross-mode sanity on the CommonCrawl corpus.
-//!
-//! The specification-shaped constructor builds a mutable tree and flattens it,
-//! so a bug easily produces an ill-formed preorder tape (which every downstream
-//! pass assumes). This walks the corpus and checks the invariants directly:
-//! children ids are ascending, `subtree_end` contains the subtree, parents agree,
-//! and running both modes never panics.
+use std::path::Path;
+use std::time::Instant;
 
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document, NONE};
@@ -25,7 +20,7 @@ fn policy() -> SamplePolicy {
     }
 }
 
-fn check_preorder(doc: &Document<'_>, path: &std::path::Path) {
+fn check_preorder(doc: &Document<'_>, path: &Path) {
     for id in 0..doc.nodes.len() as u32 {
         let node = doc.node(id);
         let end = node.subtree_end();
@@ -78,7 +73,7 @@ fn check_preorder(doc: &Document<'_>, path: &std::path::Path) {
 #[test]
 #[ignore = "needs corpus/commoncrawl"]
 fn corpus_preorder_invariants() {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let corpus = corpus::Corpus::load_with(Dataset::CommonCrawl, &policy())
         .unwrap_or_else(|err| panic!("{err}"));
     println!(
@@ -87,7 +82,7 @@ fn corpus_preorder_invariants() {
         corpus.mib(),
         start.elapsed().as_secs_f64()
     );
-    let parse_start = std::time::Instant::now();
+    let parse_start = Instant::now();
 
     let mut parsed = 0usize;
     let mut bytes = Vec::new();
@@ -100,7 +95,7 @@ fn corpus_preorder_invariants() {
             .read_into(index, &mut bytes)
             .unwrap_or_else(|err| panic!("{err}"));
         let bytes = &bytes;
-        let path = std::path::Path::new(&source.id);
+        let path = Path::new(&source.id);
         for repair in [RepairMode::Spec, RepairMode::None] {
             if let Ok(doc) = Document::parse_with(
                 bytes,

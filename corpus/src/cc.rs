@@ -2,6 +2,7 @@
 // payloads of the downloaded WARC shards into corpus/commoncrawl/html and writes
 // the manifest this module reads.
 
+use std::fs;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -34,7 +35,7 @@ struct Entry {
 
 pub fn load(policy: &SamplePolicy) -> Result<Corpus, String> {
     let manifest_path = paths::cc_manifest();
-    let text = std::fs::read_to_string(&manifest_path)
+    let text = fs::read_to_string(&manifest_path)
         .map_err(|err| format!("{}: {err}; run `cargo xtask data`", manifest_path.display()))?;
     let manifest: Manifest =
         serde_json::from_str(&text).map_err(|err| format!("{}: {err}", manifest_path.display()))?;
