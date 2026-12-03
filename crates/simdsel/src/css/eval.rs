@@ -471,6 +471,12 @@ impl<'a> Eval<'a> {
             keys.push("class");
         }
         for pred in &compound.attrs {
+            // `[a!=v]` also matches elements without `a`, so the key mask is not
+            // a superset of its matches.
+            if pred.op == AttrOp::NotEquals && pred.value.as_deref().is_some_and(|v| !v.is_empty())
+            {
+                continue;
+            }
             keys.push(pred.name.as_str());
         }
         if keys.is_empty() {
@@ -1136,7 +1142,10 @@ pub(crate) fn common_pseudo(selector: &SelectorList) -> Option<PseudoElement> {
 #[inline]
 fn matches_attr(doc: &Document<'_>, node: u32, pred: &AttrPred) -> bool {
     let Some(attr) = crate::access::find_attr(doc, node, &pred.name) else {
-        return false;
+        // `[a!=v]` is cssselect's `not(@a) or @a != v`: a missing attribute
+        // matches unless the expected value is empty.
+        return pred.op == AttrOp::NotEquals
+            && pred.value.as_deref().is_some_and(|v| !v.is_empty());
     };
     // Presence needs no value, and a value without references needs no decoding,
     // so neither goes through `find_attr_value` (the hot path here).

@@ -40,6 +40,18 @@ fn css_root() {
 }
 
 #[test]
+fn css_attr_not_equals() {
+    // `[a!=v]` is `not(@a) or @a != v`, so a missing attribute matches too.
+    let root = root(HTML);
+    let hits = root.css("[data-id!='1']").unwrap();
+    let html = hits.getall();
+    assert!(html.iter().any(|html| html.contains("data-id=\"2\"")));
+    assert!(html.iter().any(|html| html.contains("<title>T</title>")));
+    // An empty expected value keeps requiring the attribute, as in cssselect.
+    assert_eq!(root.css("[data-id!='']").unwrap().len(), 2);
+}
+
+#[test]
 fn css_chained() {
     let root = root(HTML);
 

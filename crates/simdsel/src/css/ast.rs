@@ -66,7 +66,8 @@ pub enum AttrOp {
     Suffix,
     /// `[attr*=value]`
     Substring,
-    /// `[attr!=value]` (non-standard CSS extension)
+    /// `[attr!=value]` (cssselect extension; a missing attribute matches unless
+    /// the value is empty)
     NotEquals,
 }
 
