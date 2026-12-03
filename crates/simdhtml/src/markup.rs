@@ -129,14 +129,14 @@ fn scan_blocks_fallback(scanner: &mut Scanner<'_>, input: &[u8]) {
 fn scan_blocks(scanner: &mut Scanner<'_>, input: &[u8]) {
     #[cfg(target_arch = "x86_64")]
     {
-        use crate::simd::simd_features;
+        let features = crate::simd::simd_features();
 
-        if simd_features().avx512 {
+        if features.avx512 {
             unsafe { scan_blocks_avx512(scanner, input) };
             return;
         }
 
-        if simd_features().avx2 {
+        if features.avx2 {
             unsafe { scan_blocks_avx2(scanner, input) };
             return;
         }
@@ -144,12 +144,8 @@ fn scan_blocks(scanner: &mut Scanner<'_>, input: &[u8]) {
 
     #[cfg(target_arch = "aarch64")]
     {
-        use crate::simd::simd_features;
-
-        if simd_features().neon {
-            unsafe { scan_blocks_neon(scanner, input) };
-            return;
-        }
+        unsafe { scan_blocks_neon(scanner, input) };
+        return;
     }
 
     scan_blocks_fallback(scanner, input);

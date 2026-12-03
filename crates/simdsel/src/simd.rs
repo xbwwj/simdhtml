@@ -40,22 +40,21 @@ fn key_mask_scalar(
 pub(crate) fn tag_code_mask(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
     #[cfg(target_arch = "x86_64")]
     {
-        use simdhtml::simd::simd_features;
+        let features = simdhtml::simd::simd_features();
 
-        if doc.tags.code.len() >= 64 && simd_features().avx512 {
+        if doc.tags.code.len() >= 64 && features.avx512 {
             unsafe { tag_code_mask_avx512(doc, code, mask) };
             return;
         }
-        if doc.tags.code.len() >= 32 && simd_features().avx2 {
+        if doc.tags.code.len() >= 32 && features.avx2 {
             unsafe { tag_code_mask_avx2(doc, code, mask) };
             return;
         }
     }
+
     #[cfg(target_arch = "aarch64")]
     {
-        use simdhtml::simd::simd_features;
-
-        if doc.tags.code.len() >= 16 && simd_features().neon {
+        if doc.tags.code.len() >= 16 {
             unsafe { tag_code_mask_neon(doc, code, mask) };
             return;
         }

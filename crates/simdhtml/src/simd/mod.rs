@@ -26,8 +26,10 @@ pub struct SimdFeatures {
     pub avx512: bool,
     pub avx2: bool,
     pub pclmulqdq: bool,
-    pub neon: bool,
 }
+
+type ClassifyFn = fn(&[u8; BLOCK_SIZE]) -> StructuralMasks;
+type ProbeLtFn = fn(&[u8; BLOCK_SIZE]) -> Option<StructuralMasks>;
 
 struct Implementation {
     classify: fn(&[u8; BLOCK_SIZE]) -> StructuralMasks,
@@ -51,31 +53,25 @@ fn detect() -> Implementation {
         let avx2 = is_x86_feature_detected!("avx2");
         let pclmulqdq = is_x86_feature_detected!("pclmulqdq");
 
+        let (classify, probe_lt): (ClassifyFn, ProbeLtFn) = match (avx512, avx2) {
+            (true, _) => (avx512::classify, avx512::probe_lt),
+            (false, true) => (avx2::classify, avx2::probe_lt),
+            (false, false) => (fallback::classify, fallback::probe_lt),
+        };
+
+        let prefix_xor = match pclmulqdq {
+            true => avx2::prefix_xor,
+            false => fallback::prefix_xor,
+        };
+
         Implementation {
-            classify: if avx512 {
-                avx512::classify
-            } else if avx2 {
-                avx2::classify
-            } else {
-                fallback::classify
-            },
-            probe_lt: if avx512 {
-                avx512::probe_lt
-            } else if avx2 {
-                avx2::probe_lt
-            } else {
-                fallback::probe_lt
-            },
-            prefix_xor: if pclmulqdq {
-                avx2::prefix_xor
-            } else {
-                fallback::prefix_xor
-            },
+            classify,
+            probe_lt,
+            prefix_xor,
             features: SimdFeatures {
                 avx512,
                 avx2,
                 pclmulqdq,
-                neon: false,
             },
         }
     }
@@ -91,7 +87,6 @@ fn detect() -> Implementation {
                 avx512: false,
                 avx2: false,
                 pclmulqdq: false,
-                neon: true,
             },
         }
     }
@@ -120,7 +115,6 @@ const FALLBACK: Implementation = Implementation {
     avx512: false,
     avx2: false,
     pclmulqdq: false,
-    neon: false,
 };
 
 #[inline]
