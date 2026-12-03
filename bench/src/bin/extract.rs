@@ -1,23 +1,18 @@
-//! Extraction throughput: parse plus the checked-in selector sets.
+//! Benchmark for the full parse and select.
 //!
 //! ```text
 //! cargo run --release -p simdhtml-bench --bin extract --features external
 //! cargo run --release -p simdhtml-bench --bin extract --features external -- --quick
 //! ```
-//!
-//! Engines: simdsel in both repair modes, scraper (html5ever + servo
-//! selectors) and dom_query (html5ever + its own selector engine). Common
-//! Crawl uses `bench/selectors/cc`, SWDE the per-site selectors carried by the
-//! corpus. Every document is parsed fresh in every pass; selectors are
-//! compiled once, the way a crawl loop caches them.
 
 use std::collections::HashMap;
 
 use simdhtml::document::Document;
 use simdhtml::parse::{ParseOptions, RepairMode};
-use simdhtml_bench::utils::{Args, Engine, Report};
-use simdhtml_bench::{Dataset, Doc};
 use simdsel::Document as SelDocument;
+
+use simdhtml_bench::utils::{Args, Engine, Report};
+use simdhtml_data::{Dataset, Doc};
 
 fn queries_for<'a>(doc: &'a Doc, sets: &'a [(String, Vec<String>)]) -> Vec<&'a str> {
     if doc.queries.is_empty() {

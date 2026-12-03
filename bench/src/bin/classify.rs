@@ -1,16 +1,14 @@
-//! SIMD primitive throughput over the prepared document bytes.
+//! Microbench for the classify stage.
 //!
 //! ```text
 //! cargo run --release -p simdhtml-bench --bin classify
 //! ```
-//!
-//! Output is documents per second; the kernel cost is proportional to document
-//! bytes, so the two are interchangeable for a fixed corpus.
 
 use simdhtml::simd::fallback::{classify as classify_scalar, prefix_xor as prefix_xor_scalar};
 use simdhtml::simd::{classify, instruction_sets, prefix_xor};
-use simdhtml_bench::Dataset;
+
 use simdhtml_bench::utils::{Args, Engine, Report};
+use simdhtml_data::Dataset;
 
 fn classify_count(bytes: &[u8], dispatcher: bool) -> usize {
     let mut sum = 0u64;

@@ -6,16 +6,9 @@ use anyhow::Result;
 
 use crate::{bench_dir, exec, meta, root};
 
-const ALL: [&str; 6] = [
-    "markup",
-    "parse",
-    "classify",
-    "select",
-    "parse_compare",
-    "extract",
-];
+const ALL: [&str; 5] = ["markup", "parse", "classify", "select", "extract"];
 const QUICK: [&str; 3] = ["markup", "parse", "select"];
-const COMPARE: [&str; 3] = ["extract", "parse_compare", "python"];
+const COMPARE: [&str; 2] = ["extract", "python"];
 
 pub fn run(
     quick: bool,
@@ -46,7 +39,7 @@ pub fn run(
         command
             .args(["run", "--release", "-p", "simdhtml-bench", "--bin", name])
             .current_dir(&root);
-        if matches!(name, "parse_compare" | "extract") {
+        if matches!(name, "extract") {
             command.args(["--features", "external"]);
         }
         command.arg("--");

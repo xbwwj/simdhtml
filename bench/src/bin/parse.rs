@@ -1,18 +1,15 @@
-//! Parse throughput on the prepared corpora.
+//! Benchmark for the lazy parse.
 //!
 //! ```text
 //! cargo run --release -p simdhtml-bench --bin parse
 //! cargo run --release -p simdhtml-bench --bin parse -- --quick
 //! ```
-//!
-//! `RepairMode::None` is the default and the headline number; `Spec` is
-//! measured on the same documents. Every document is parsed once per pass and
-//! reported in documents per second.
 
 use simdhtml::document::Document;
 use simdhtml::parse::{ParseOptions, RepairMode};
-use simdhtml_bench::Dataset;
+
 use simdhtml_bench::utils::{Args, Engine, Report};
+use simdhtml_data::Dataset;
 
 fn main() {
     let args = Args::parse();

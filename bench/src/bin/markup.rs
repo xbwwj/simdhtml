@@ -5,8 +5,9 @@
 //! ```
 
 use simdhtml::markup::scan;
-use simdhtml_bench::Dataset;
+
 use simdhtml_bench::utils::{Args, Engine, Report};
+use simdhtml_data::Dataset;
 
 fn main() {
     let args = Args::parse();

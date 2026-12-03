@@ -1,18 +1,15 @@
-//! Selector throughput on the prepared corpora.
+//! Benchmark for select.
 //!
 //! ```text
 //! cargo run --release -p simdhtml-bench --bin select
 //! cargo run --release -p simdhtml-bench --bin select -- --quick
 //! ```
-//!
-//! Every document is parsed and queried once per pass, the shape of a crawl
-//! loop. There is no pre-parsed "warm" corpus: selectors keep their compiled
-//! cache across documents, documents do not.
 
 use simdhtml::document::Document;
-use simdhtml_bench::Dataset;
-use simdhtml_bench::utils::{Args, Engine, Report};
 use simdsel::prelude::Document as SelDocument;
+
+use simdhtml_bench::utils::{Args, Engine, Report};
+use simdhtml_data::Dataset;
 
 fn main() {
     let args = Args::parse();
