@@ -10,10 +10,12 @@ publish = false
 external = ["dep:html5ever_039", "dep:markup5ever_rcdom", "dep:dom_query", "dep:scraper"]
 
 [dependencies]
+clap = { workspace = true }
 dom_query = { workspace = true, optional = true }
 html5ever_039 = { workspace = true, optional = true }
 markup5ever_rcdom = { workspace = true, optional = true }
 scraper = { workspace = true, optional = true }
+rand = { workspace = true }
 serde_json = { workspace = true }
 simdhtml = { workspace = true }
 simdhtml-data = { workspace = true }

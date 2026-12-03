@@ -1,72 +1,43 @@
-//! Corpus timing harness.
-//!
-//! One pass reads every document once and runs every engine on it; the pass is
-//! repeated `--repetitions` times to average out machine noise. Documents are
-//! parsed cold: there is no pre-parsed corpus and no per-document repetition.
-//! Per-document timings are kept, so the report carries medians and tail
-//! latencies, not just a whole-corpus aggregate.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
 
+use clap::Parser;
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use serde_json::{Map, Value, json};
 use simdhtml_data::{Corpus, CorpusInfo, Dataset, Doc, SamplePolicy};
 
 pub const BOOTSTRAP_ROUNDS: usize = 200;
 
 /// Command-line options shared by every bench binary.
+#[derive(Debug, Clone, Parser)]
 pub struct Args {
+    /// Number of benchmark repetitions.
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(usize))]
     pub repetitions: usize,
+
+    /// Maximum number of documents to process.
+    #[arg(long)]
     pub docs: Option<usize>,
+
+    /// Engines to benchmark (comma-separated).
+    #[arg(long, value_delimiter = ',')]
     pub engines: Option<Vec<String>>,
+
+    /// Verify results against the reference implementation.
+    #[arg(long)]
     pub verify: bool,
+
+    /// Run a quick benchmark (1 repetition, 10,000 documents).
+    #[arg(long, conflicts_with_all = ["repetitions", "docs"])]
+    pub quick: bool,
 }
 
 impl Args {
     pub fn parse() -> Self {
-        let mut args = Self {
-            repetitions: 3,
-            docs: None,
-            engines: None,
-            verify: false,
-        };
-        let mut iter = std::env::args().skip(1);
-        while let Some(arg) = iter.next() {
-            match arg.as_str() {
-                // `cargo bench` and `cargo run` add flags of their own.
-                "--bench" | "--nocapture" | "--include-ignored" => {}
-                "--quick" => {
-                    args.repetitions = 1;
-                    args.docs = Some(10_000);
-                }
-                "--verify" => args.verify = true,
-                "--repetitions" => {
-                    args.repetitions = iter
-                        .next()
-                        .and_then(|value| value.parse().ok())
-                        .expect("--repetitions needs a number");
-                    assert!(args.repetitions > 0, "--repetitions must be positive");
-                }
-                "--docs" => {
-                    let value = iter.next().expect("--docs needs a number");
-                    args.docs = Some(value.parse().expect("--docs needs a number"));
-                }
-                "--engines" => {
-                    args.engines = Some(
-                        iter.next()
-                            .expect("--engines needs a list")
-                            .split(',')
-                            .map(str::to_owned)
-                            .collect(),
-                    );
-                }
-                other => panic!("unknown argument `{other}`"),
-            }
-        }
-        args
+        <Self as Parser>::parse()
     }
 
     pub fn policy(&self) -> SamplePolicy {
@@ -479,26 +450,27 @@ fn bootstrap(sites: &[String], samples: &[f64]) -> (f64, f64) {
     for (doc, site) in sites.iter().enumerate() {
         groups.entry(site).or_default().push(doc);
     }
-    let clusters: Vec<&Vec<usize>> = groups.values().collect();
+
+    let clusters: Vec<&[usize]> = groups.values().map(Vec::as_slice).collect();
     if clusters.is_empty() {
         return (0.0, 0.0);
     }
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+
+    let mut rng = StdRng::seed_from_u64(42);
     let mut rates = Vec::with_capacity(BOOTSTRAP_ROUNDS);
+
     for _ in 0..BOOTSTRAP_ROUNDS {
         let mut docs = 0usize;
         let mut micros = 0.0;
         for _ in 0..clusters.len() {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let cluster = clusters[(state >> 33) as usize % clusters.len()];
+            let cluster = clusters[rng.random_range(0..clusters.len())];
             docs += cluster.len();
             micros += cluster.iter().map(|&doc| samples[doc]).sum::<f64>();
         }
         rates.push(docs as f64 * 1e6 / micros);
     }
     rates.sort_by(f64::total_cmp);
+
     (
         rates[BOOTSTRAP_ROUNDS / 40],
         rates[BOOTSTRAP_ROUNDS * 39 / 40],
