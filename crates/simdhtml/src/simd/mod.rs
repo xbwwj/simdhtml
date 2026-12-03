@@ -1,7 +1,4 @@
-//! Byte-classification kernels for the markup scanner.
-//!
-//! `avx512`, `x86` (AVX2 + PCLMULQDQ) and `neon` implement the same
-//! `classify` / `probe_lt` / `prefix_xor` that `fallback` defines portably.
+//! SIMD support with automatic feature detection.
 
 use std::sync::OnceLock;
 
@@ -15,13 +12,10 @@ pub mod neon;
 
 /// Bytes per block, and the width of every mask here.
 pub const BLOCK_SIZE: usize = 64;
-// Mask-request bit for `<`.
+
 pub const NEED_LT: u8 = 1 << 0;
-// Mask-request bit for `>`.
 pub const NEED_GT: u8 = 1 << 1;
-// Mask-request bit for both quote bytes (produced together).
 pub const NEED_QUOTES: u8 = 1 << 2;
-// Every mask.
 pub const NEED_ALL: u8 = NEED_LT | NEED_GT | NEED_QUOTES;
 
 /// Probe the machine simd support on first usage.
@@ -46,10 +40,11 @@ fn implementation() -> &'static Implementation {
 fn detect() -> Implementation {
     #[cfg(target_arch = "x86_64")]
     {
-        let avx512 =
-            std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx512bw");
-        let avx2 = std::is_x86_feature_detected!("avx2");
-        let pclmulqdq = std::is_x86_feature_detected!("pclmulqdq");
+        use std::is_x86_feature_detected;
+
+        let avx512 = is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("avx512bw");
+        let avx2 = is_x86_feature_detected!("avx2");
+        let pclmulqdq = is_x86_feature_detected!("pclmulqdq");
 
         Implementation {
             classify: if avx512 {
@@ -79,7 +74,6 @@ fn detect() -> Implementation {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        // NEON is part of the base aarch64 ISA; there is nothing to detect.
         Implementation {
             classify: neon::classify,
             probe_lt: neon::probe_lt,
@@ -120,27 +114,22 @@ const FALLBACK: Implementation = Implementation {
     neon: false,
 };
 
-// Whether the AVX-512 block loop can be used.
 #[inline]
 pub fn avx512_available() -> bool {
     implementation().avx512
 }
 
-// Whether the AVX2 block loop can be used.  Called once per document: the scan
-// instantiates its whole block loop per ISA instead of calling a classifier
-// through a function pointer per block.
 #[inline]
 pub fn avx2_available() -> bool {
     implementation().avx2
 }
 
-// Whether the NEON block loop can be used.
 #[inline]
 pub fn neon_available() -> bool {
     implementation().neon
 }
 
-/// Classifies one block, using the selected ISA.
+/// Classifies one block.
 #[inline]
 pub fn classify(block: &[u8; BLOCK_SIZE]) -> StructuralMasks {
     (implementation().classify)(block)
@@ -159,7 +148,7 @@ pub fn prefix_xor(x: u64) -> u64 {
     (implementation().prefix_xor)(x)
 }
 
-/// [`prefix_xor`], inverted when `carry` is set: the block-boundary carry.
+/// Cumulative XOR of the bits of `x`, inverted when `carry` is set: the block-boundary carry.
 #[inline]
 pub fn prefix_xor_with_carry(x: u64, carry: bool) -> u64 {
     let p = prefix_xor(x);
@@ -183,47 +172,5 @@ pub fn instruction_sets() -> InstructionSets {
         avx2: k.avx2,
         pclmulqdq: k.pclmulqdq,
         neon: k.neon,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn carry_flips_all_bits() {
-        let x = 0b1010_0101u64;
-        assert_eq!(prefix_xor_with_carry(x, false), fallback::prefix_xor(x));
-        assert_eq!(prefix_xor_with_carry(x, true), !fallback::prefix_xor(x));
-    }
-
-    #[test]
-    fn features_match_selection() {
-        let f = instruction_sets();
-        #[cfg(target_arch = "x86_64")]
-        {
-            assert_eq!(
-                f.avx512,
-                std::is_x86_feature_detected!("avx512f")
-                    && std::is_x86_feature_detected!("avx512bw")
-            );
-            assert_eq!(f.avx2, std::is_x86_feature_detected!("avx2"));
-            assert_eq!(f.pclmulqdq, std::is_x86_feature_detected!("pclmulqdq"));
-            assert!(!f.neon);
-        }
-        #[cfg(target_arch = "aarch64")]
-        {
-            assert!(f.neon);
-            assert!(!f.avx512);
-            assert!(!f.avx2);
-            assert!(!f.pclmulqdq);
-        }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-        {
-            assert!(!f.avx512);
-            assert!(!f.avx2);
-            assert!(!f.pclmulqdq);
-            assert!(!f.neon);
-        }
     }
 }

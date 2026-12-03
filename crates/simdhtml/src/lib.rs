@@ -1,8 +1,8 @@
 //! simdhtml is a fast HTML parser powered by SIMD.
 //!
-//! This crate is not user-facing. For a parsel like facade, see [`simdsel`](https://docs.rs/simdsel/latest/simdsel).
+//! This crate is not user-facing. For a parsel like facade, see [`simdsel`][sel].
 //!
-//! The entry point is [`document::Document::parse`].
+//! [sel]: https://docs.rs/simdsel/latest/simdsel
 
 pub mod character_reference;
 pub mod document;

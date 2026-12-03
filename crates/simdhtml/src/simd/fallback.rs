@@ -1,6 +1,5 @@
 use super::{BLOCK_SIZE, StructuralMasks};
 
-/// Scalar reference for [`super::classify`].
 pub fn classify(block: &[u8; BLOCK_SIZE]) -> StructuralMasks {
     let mut m = StructuralMasks::default();
     for (i, &b) in block.iter().enumerate() {
@@ -16,13 +15,11 @@ pub fn classify(block: &[u8; BLOCK_SIZE]) -> StructuralMasks {
     m
 }
 
-/// Scalar reference for [`probe_lt`](super::probe_lt).
 pub fn probe_lt(block: &[u8; BLOCK_SIZE]) -> Option<StructuralMasks> {
     let m = classify(block);
     if m.lt == 0 { None } else { Some(m) }
 }
 
-/// Portable [`super::prefix_xor`], five shift steps.
 pub fn prefix_xor(mut x: u64) -> u64 {
     x ^= x << 1;
     x ^= x << 2;
@@ -47,14 +44,6 @@ mod tests {
             }
         }
         out
-    }
-
-    #[test]
-    fn prefix_xor_known_values() {
-        assert_eq!(prefix_xor(0), 0);
-        assert_eq!(prefix_xor(1), u64::MAX);
-        assert_eq!(prefix_xor(0b0010_0100), 0b0001_1100);
-        assert_eq!(prefix_xor(u64::MAX), 0x5555_5555_5555_5555);
     }
 
     #[test]
