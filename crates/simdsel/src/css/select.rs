@@ -3,12 +3,12 @@ use std::borrow::Cow;
 use simdhtml::document::Document;
 
 use crate::error::Result;
-use crate::projection::Projection;
 use crate::record::{MatchKind, MatchRecord};
 
 use super::ast::SelectorList;
 use super::cache::QueryCache;
 use super::eval::Eval;
+use super::projection::Projection;
 
 /// Selects all elements matching `selector`, in document order.
 #[cfg(test)]

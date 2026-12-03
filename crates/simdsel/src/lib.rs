@@ -55,24 +55,23 @@
 //! [compatibility.md]: https://github.com/xbwwj/simdhtml/blob/main/crates/simdsel-py/docs/compatibility.md
 
 mod bitset;
-mod css;
 mod dom;
 mod record;
 mod select;
 mod simd;
 
+pub mod css;
 pub mod document;
 pub mod error;
-pub mod projection;
 pub mod selection;
 pub mod xpath;
 
 pub mod prelude {
     pub use simdhtml::parse::{EncodingMode, ParseOptions, RepairMode};
 
+    pub use crate::css::projection::{Count, Html, Projection, Texts};
     pub use crate::document::Document;
     pub use crate::error::{DropError, Error, Result};
-    pub use crate::projection::{Count, Html, Projection, Texts};
     pub use crate::select::{Select, Selector};
     pub use crate::selection::{Node, Selection};
     pub use crate::xpath::XPath;

@@ -11,9 +11,9 @@ use simdhtml::parse::{EncodingMode, ParseOptions};
 
 use crate::bitset::BitSet;
 use crate::css::cache::QueryCache;
+use crate::css::projection::{Count, Projection};
 use crate::css::select::select_as_within_cache;
 use crate::error::Result;
-use crate::projection::{Count, Projection};
 use crate::selection::{Node, Selection};
 use crate::xpath::value::NodeRef;
 

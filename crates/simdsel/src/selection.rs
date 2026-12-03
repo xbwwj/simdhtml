@@ -7,11 +7,11 @@ use simdhtml::document::{Document as RawDocument, NONE, ROOT};
 
 use crate::css::ast::SelectorList;
 use crate::css::cache::QueryCache;
+use crate::css::projection::{Count, Projection};
 use crate::css::select::{select_as_within_cache, select_within_cache};
 use crate::document::Document;
 use crate::dom;
 use crate::error::{DropError, Result};
-use crate::projection::{Count, Projection};
 use crate::record::{MatchKind, MatchRecord};
 use crate::xpath::XPath;
 use crate::xpath::value::{NodeRef, RefKind, Value};

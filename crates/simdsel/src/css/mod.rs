@@ -1,7 +1,10 @@
+//! CSS selector parsing, evaluation, and result projection.
+
 pub(crate) mod ast;
 pub(crate) mod cache;
 pub(crate) mod eval;
 pub(crate) mod parser;
+pub mod projection;
 pub(crate) mod select;
 
 #[cfg(test)]

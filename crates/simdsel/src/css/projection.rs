@@ -8,18 +8,19 @@ use std::borrow::Cow;
 use simdhtml::document::Document;
 
 use crate::bitset::BitSet;
-use crate::css::ast::SelectorList;
-use crate::css::cache::QueryCache;
-use crate::css::eval::{Eval, common_pseudo};
-use crate::css::select::extract;
 use crate::error::Result;
 use crate::record::MatchKind;
+
+use super::ast::SelectorList;
+use super::cache::QueryCache;
+use super::eval::Eval;
+use super::select::extract;
 
 mod sealed {
     pub trait Sealed {}
 }
 
-/// Defines how [`Document::css_as`](crate::Document::css_as) materializes
+/// Defines how [`Document::css_as`](crate::document::Document::css_as) materializes
 /// the matches produced by a CSS selector.
 ///
 /// Projections share selector evaluation but differ in how matches are
@@ -61,12 +62,8 @@ impl Projection for Count {
         selector: &SelectorList,
         mask: BitSet,
     ) -> Result<Self::Output<'a>> {
-        if common_pseudo(selector).is_some() {
-            let cache = QueryCache::root();
-            Ok(Eval::new(doc, &cache).records_for(selector, &mask).len())
-        } else {
-            Ok(mask.count())
-        }
+        let cache = QueryCache::root();
+        Ok(Eval::new(doc, &cache).count_for(selector, &mask))
     }
 }
 

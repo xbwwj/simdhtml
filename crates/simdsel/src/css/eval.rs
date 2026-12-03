@@ -215,6 +215,18 @@ impl<'a> Eval<'a> {
         Ok(mask)
     }
 
+    /// Counts the records a mask would produce.
+    ///
+    /// A pseudo-element expands each matched element into text or attribute
+    /// records, so the count is no longer the mask's population count.
+    pub(crate) fn count_for(&self, scope: &SelectorList, mask: &BitSet) -> usize {
+        if common_pseudo(scope).is_some() {
+            self.records_for(scope, mask).len()
+        } else {
+            mask.count()
+        }
+    }
+
     /// Turns an element mask into records, applying a trailing pseudo-element.
     pub(crate) fn records_for(&self, scope: &SelectorList, mask: &BitSet) -> Vec<MatchRecord> {
         let mut out = Vec::new();
