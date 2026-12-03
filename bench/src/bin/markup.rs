@@ -1,7 +1,7 @@
 //! Microbench for the scan stage.
 //!
 //! ```sh
-//! cargo run --release -p bench --bin markup
+//! cargo run --release -p simdhtml-bench --bin markup
 //! ```
 
 use simdhtml::markup::scan;

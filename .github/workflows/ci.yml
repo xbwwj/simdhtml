@@ -72,4 +72,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: WPT conformance
-        run: cargo test --release -p simdhtml-tests --test wpt_tree_construction -- --ignored --nocapture
+        run: cargo test --release -p simdhtml-tests --test wpt_compat -- --ignored --nocapture

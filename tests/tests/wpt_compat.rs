@@ -4,10 +4,6 @@ The `.dat` files come from the `corpus/wpt` submodule
 (`html/syntax/parsing/resources`, the html5lib tree-construction suite,
 maintained in WPT). It compares `simdhtml` against the expected tree.
 
-```sh
-cargo test -p simdhtml-tests --test wpt_tree_construction -- --ignored --nocapture
-```
-
 The `.data` file looks like:
 
 ```text
@@ -656,7 +652,7 @@ const MIN_PASS: usize = 1691;
 
 #[test]
 #[ignore = "needs corpus/wpt"]
-fn wpt_tree_construction() {
+fn wpt_compat() {
     let Some(root) = corpus::paths::wpt_resources() else {
         panic!("corpus/wpt missing; run `cargo xtask data`");
     };

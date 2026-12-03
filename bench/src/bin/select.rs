@@ -1,8 +1,8 @@
 //! Benchmark for select.
 //!
 //! ```text
-//! cargo run --release -p bench --bin select
-//! cargo run --release -p bench --bin select -- --quick
+//! cargo run --release -p simdhtml-bench --bin select
+//! cargo run --release -p simdhtml-bench --bin select -- --quick
 //! ```
 
 use simdsel::prelude::Document;

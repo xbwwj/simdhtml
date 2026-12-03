@@ -5,11 +5,6 @@
 //! pass assumes). This walks the corpus and checks the invariants directly:
 //! children ids are ascending, `subtree_end` contains the subtree, parents agree,
 //! and running both modes never panics.
-//!
-//! ```text
-//! cargo test --release -p simdhtml-tests --test preorder_invariants -- --ignored --nocapture
-//! cargo test -p simdhtml-tests --features quick --test preorder_invariants -- --ignored
-//! ```
 
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document, NONE};

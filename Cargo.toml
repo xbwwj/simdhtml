@@ -45,5 +45,5 @@ warc = "0.4"
 # internal crates
 
 simdhtml = { path = "crates/simdhtml", version = "0.1.1-dev" }
-corpus = { path = "corpus" }
+corpus = { package = "simdhtml-corpus", path = "corpus" }
 simdsel = { path = "crates/simdsel", version = "0.1.1-dev" }

@@ -1,7 +1,7 @@
 //! Microbench for the classify stage.
 //!
 //! ```text
-//! cargo run --release -p bench --bin classify
+//! cargo run --release -p simdhtml-bench --bin classify
 //! ```
 
 use simdhtml::simd::fallback::{classify as classify_scalar, prefix_xor as prefix_xor_scalar};

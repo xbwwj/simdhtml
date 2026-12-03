@@ -1,8 +1,8 @@
 //! Benchmark for the full parse and select.
 //!
 //! ```text
-//! cargo run --release -p bench --bin extract --features external
-//! cargo run --release -p bench --bin extract --features external -- --quick
+//! cargo run --release -p simdhtml-bench --bin extract --features external
+//! cargo run --release -p simdhtml-bench --bin extract --features external -- --quick
 //! ```
 
 use std::collections::HashMap;

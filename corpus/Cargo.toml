@@ -1,5 +1,5 @@
 [package]
-name = "corpus"
+name = "simdhtml-corpus"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

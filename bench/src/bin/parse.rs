@@ -1,8 +1,8 @@
 //! Benchmark for the lazy parse.
 //!
 //! ```text
-//! cargo run --release -p bench --bin parse
-//! cargo run --release -p bench --bin parse -- --quick
+//! cargo run --release -p simdhtml-bench --bin parse
+//! cargo run --release -p simdhtml-bench --bin parse -- --quick
 //! ```
 
 use simdhtml::document::Document;

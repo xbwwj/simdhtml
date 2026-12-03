@@ -37,7 +37,7 @@ pub fn run(
         }
         let mut command = Command::new("cargo");
         command
-            .args(["run", "--release", "-p", "bench", "--bin", name])
+            .args(["run", "--release", "-p", "simdhtml-bench", "--bin", name])
             .current_dir(&root);
         if matches!(name, "extract") {
             command.args(["--features", "external"]);
