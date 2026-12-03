@@ -5,8 +5,8 @@ use simdhtml::document::{Document, NONE, ROOT};
 
 use crate::bitset::BitSet;
 use crate::error::Result;
-use crate::mask::{key_mask, tag_code_mask};
 use crate::record::{MatchKind, MatchRecord};
+use crate::simd::{key_mask, tag_code_mask};
 
 use super::ast::{
     AttrOp, AttrPred, Combinator, Complex, Compound, Pseudo, PseudoElement, RelativeSelector,

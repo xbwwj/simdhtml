@@ -3,7 +3,7 @@ use super::ast::{Axis, BinOp, Expr, Func, NodeTest, Path, Step};
 use super::value::{NodeRef, RefKind, Value};
 use crate::access::{attr_name, attr_range};
 use crate::bitset::BitSet;
-use crate::mask::tag_code_mask;
+use crate::simd::tag_code_mask;
 
 /// Last id of the text run starting at `id`, or `None` for a single node.
 /// Adjacent text siblings are one node in the XPath data model and are

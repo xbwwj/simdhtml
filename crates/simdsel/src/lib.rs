@@ -104,9 +104,9 @@
 mod access;
 mod bitset;
 mod css;
-mod mask;
 mod record;
 mod select;
+mod simd;
 
 pub mod document;
 pub mod error;

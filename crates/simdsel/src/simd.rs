@@ -41,12 +41,10 @@ pub(crate) fn tag_code_mask(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
     #[cfg(target_arch = "x86_64")]
     {
         if doc.tags.code.len() >= 64 && simdhtml::simd::avx512_available() {
-            // SAFETY: AVX-512 checked above; the kernel bounds-checks its tail.
             unsafe { tag_code_mask_avx512(doc, code, mask) };
             return;
         }
         if doc.tags.code.len() >= 32 && simdhtml::simd::avx2_available() {
-            // SAFETY: AVX2 checked above; the kernel bounds-checks its tail.
             unsafe { tag_code_mask_avx2(doc, code, mask) };
             return;
         }
@@ -54,7 +52,6 @@ pub(crate) fn tag_code_mask(doc: &Document<'_>, code: u8, mask: &mut BitSet) {
     #[cfg(target_arch = "aarch64")]
     {
         if doc.tags.code.len() >= 16 && simdhtml::simd::neon_available() {
-            // SAFETY: NEON is part of the base aarch64 ISA.
             unsafe { tag_code_mask_neon(doc, code, mask) };
             return;
         }
