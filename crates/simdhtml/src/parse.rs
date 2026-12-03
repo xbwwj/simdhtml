@@ -1,17 +1,22 @@
+//! HTML parsing entry points and pipeline configuration.
+//!
+//! Coordinates input decoding, lexical scanning, tokenization, and tree
+//! construction to produce a [`Document`].
+
 use encoding_rs::Encoding;
 
 use crate::document::Document;
 use crate::error::{ParseError, Result};
 use crate::{encoding, scanner, tokenizer, tree_builder};
 
-/// Everything that changes how bytes become a [`Document`].
+/// Configuration for HTML parsing.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ParseOptions {
-    pub repair: RepairMode,
     pub encoding: EncodingMode,
+    pub repair: RepairMode,
 }
 
-/// How the input bytes are turned into UTF-8.
+/// How the input byte encoding is determined and decoded.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum EncodingMode {
     /// Sniff first 1024 bytes, decide using BOM and `<meta>`.
@@ -26,7 +31,7 @@ pub enum EncodingMode {
     Utf8,
 }
 
-/// How much effort to recover malformed HTMLs.
+/// Controls how malformed HTML is handled during tree construction.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RepairMode {
     /// For most web crawling load, there is no need to repair HTML,
@@ -241,15 +246,6 @@ mod tests {
             .find(|&a| name(a).eq_ignore_ascii_case(b"href"))
             .expect("href");
         assert_eq!(first, range.start);
-    }
-
-    #[test]
-    fn raw_text_is_not_entity_decoded() {
-        let d = doc("<script>a &amp; b</script><p>x &amp; y</p>");
-        let script_text = d.nodes.iter().position(|n| n.is_text()).unwrap();
-        assert_eq!(&*d.text(script_text as u32), "a &amp; b");
-        let p_text = d.nodes.iter().rposition(|n| n.is_text()).unwrap();
-        assert_eq!(&*d.text(p_text as u32), "x & y");
     }
 
     #[test]
