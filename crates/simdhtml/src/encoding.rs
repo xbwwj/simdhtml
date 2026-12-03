@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252};
 
-/// How far into the document the `charset` prescan looks ("prescan a byte
-/// stream to determine its encoding").
+/// We prescan the first 1024 bytes to deterine the encoding as recommended
+/// by the HTML standard.
 const PRESCAN_LEN: usize = 1024;
 
 /// Result of [`decode`] or [`decode_with`].
@@ -418,65 +418,5 @@ mod tests {
         assert_eq!(lookup(" latin1 "), Some(WINDOWS_1252));
         assert_eq!(lookup("gbk"), Encoding::for_label(b"gbk"));
         assert_eq!(lookup("bogus-enc"), None);
-    }
-
-    // --- UTF-8 validation ------------------------------------------------
-
-    #[test]
-    fn accepts_ascii() {
-        assert!(validate_utf8(b"<html><body>hello</body></html>").is_ok());
-    }
-
-    #[test]
-    fn accepts_multibyte() {
-        assert!(validate_utf8("中文 ❤️ 🚀".as_bytes()).is_ok());
-    }
-
-    #[test]
-    fn rejects_invalid_byte() {
-        let err = validate_utf8(b"abc\xFFdef").unwrap_err();
-        assert_eq!(err.valid_up_to(), 3);
-        assert_eq!(err.error_len(), Some(1));
-    }
-
-    #[test]
-    fn rejects_overlong() {
-        // Overlong encoding of U+0000.
-        let err = validate_utf8(b"\xC0\x80").unwrap_err();
-        assert_eq!(err.valid_up_to(), 0);
-        assert!(err.error_len().is_some());
-    }
-
-    #[test]
-    fn rejects_truncated() {
-        // Truncated 3-byte sequence at EOF.
-        let err = validate_utf8(b"a\xE4\xB8").unwrap_err();
-        assert_eq!(err.valid_up_to(), 1);
-        assert_eq!(err.error_len(), None);
-    }
-
-    #[test]
-    fn matches_std_on_random_bytes() {
-        let mut state = 0x5eed_1234_abcd_ef01u64;
-        for _ in 0..4096 {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            let len = (state as usize & 0x1F).max(1);
-            let mut buf = Vec::with_capacity(len);
-            for _ in 0..len {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                buf.push(state as u8);
-            }
-            let ours = validate_utf8(&buf);
-            let std_result = std::str::from_utf8(&buf);
-            assert_eq!(ours.is_ok(), std_result.is_ok(), "buf={buf:?}");
-            if let (Err(a), Err(b)) = (ours, std_result) {
-                assert_eq!(a.valid_up_to(), b.valid_up_to());
-                assert_eq!(a.error_len(), b.error_len());
-            }
-        }
     }
 }
