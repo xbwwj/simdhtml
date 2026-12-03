@@ -7,7 +7,6 @@ license.workspace = true
 description = "A blazing fast HTML selector powered by SIMD."
 
 repository = "https://github.com/xbwwj/simdhtml"
-homepage = "https://github.com/xbwwj/simdhtml"
 readme = "../../README.md"
 
 keywords = ["html", "parser", "simd", "scraping", "selector"]
