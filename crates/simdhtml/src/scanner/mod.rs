@@ -1,18 +1,18 @@
 pub mod region;
-pub(crate) mod text_runs;
+pub(crate) mod text_span;
 
 use std::ops::Range;
 
 use crate::error::{ParseError, Result};
 use crate::simd::StructuralMasks;
 
-use self::region::{OpaqueRegion, RegionKind, StartTagKind, eq_ignore_ascii_case, start_tag_kind};
-use self::text_runs::build_text_runs;
+use self::region::{Region, RegionKind, StartTagKind, eq_ignore_ascii_case, start_tag_kind};
+use self::text_span::build_text_runs;
 
 /// Markup scan output: positions, not tokens (the simdjson `structural_index`
 /// idea).  No bitmaps survive the scan.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct MarkupIndex {
+pub struct ScanOutput {
     /// Byte offset of each tag's `<`.
     pub tag_open: Vec<u32>,
 
@@ -25,10 +25,10 @@ pub struct MarkupIndex {
 
     /// Ranges masked from tag scanning (comments, DOCTYPE, CDATA, raw text
     /// content); `kind` says whether text there decodes character references.
-    pub opaque_regions: Vec<OpaqueRegion>,
+    pub opaque_regions: Vec<Region>,
 
     /// Flags for recoverable scan problems.
-    pub flags: MarkupFlags,
+    pub flags: ScanFlags,
 }
 
 /// The 64-byte block loop, instantiated once per target feature level.  The
@@ -152,7 +152,7 @@ fn scan_blocks(scanner: &mut Scanner<'_>, input: &[u8]) {
 }
 
 /// Builds the markup index for `input`.
-pub fn scan(input: &[u8]) -> Result<MarkupIndex> {
+pub fn scan(input: &[u8]) -> Result<ScanOutput> {
     if input.len() > u32::MAX as usize {
         return Err(ParseError::InputTooLarge);
     }
@@ -162,12 +162,12 @@ pub fn scan(input: &[u8]) -> Result<MarkupIndex> {
 
     let (tag_open, tag_close, regions, mut flags) = scanner.finish();
     if !tags_are_alternating(&tag_open, &tag_close) {
-        flags |= MarkupFlags::UNBALANCED_TAG;
+        flags |= ScanFlags::UNBALANCED_TAG;
     }
 
     let text_runs = build_text_runs(input.len(), &tag_open, &tag_close, &regions);
 
-    Ok(MarkupIndex {
+    Ok(ScanOutput {
         tag_open,
         tag_close,
         text_runs,
@@ -180,7 +180,7 @@ bitflags::bitflags! {
     /// Flags of the markup scan.  The scan is permissive: malformed input still
     /// yields an index.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
-    pub struct MarkupFlags: u32 {
+    pub struct ScanFlags: u32 {
         /// The number of tag starts and tag ends differs, or they are not in
         /// ascending/alternating order.
         const UNBALANCED_TAG = 1 << 0;
@@ -257,8 +257,8 @@ struct Scanner<'a> {
     input: &'a [u8],
     tag_open: Vec<u32>,
     tag_close: Vec<u32>,
-    regions: Vec<OpaqueRegion>,
-    flags: MarkupFlags,
+    regions: Vec<Region>,
+    flags: ScanFlags,
     state: State,
     /// Start of the opaque region that `state` is inside: the `<` of a comment
     /// or declaration, the content start of a raw text element.
@@ -286,7 +286,7 @@ impl<'a> Scanner<'a> {
             tag_open: Vec::with_capacity(tags),
             tag_close: Vec::with_capacity(tags),
             regions: Vec::new(),
-            flags: MarkupFlags::empty(),
+            flags: ScanFlags::empty(),
             state: State::Data,
             region_start: 0,
             region_kind: RegionKind::Comment,
@@ -356,7 +356,7 @@ impl<'a> Scanner<'a> {
                     self.open_region(p, RegionKind::Comment, State::Comment);
                     p + 4
                 } else if input[p..].starts_with(b"<![CDATA[") {
-                    self.flags |= MarkupFlags::NEEDS_FALLBACK;
+                    self.flags |= ScanFlags::NEEDS_FALLBACK;
                     self.open_region(p, RegionKind::Cdata, State::Cdata);
                     p + 9
                 } else {
@@ -437,7 +437,7 @@ impl<'a> Scanner<'a> {
                 plaintext: true,
             }),
             StartTagKind::Fallback => {
-                self.flags |= MarkupFlags::NEEDS_FALLBACK;
+                self.flags |= ScanFlags::NEEDS_FALLBACK;
                 None
             }
         };
@@ -564,7 +564,7 @@ impl<'a> Scanner<'a> {
 
     fn close_region(&mut self, end: usize) {
         if self.region_start < end {
-            self.regions.push(OpaqueRegion {
+            self.regions.push(Region {
                 span: self.region_start as u32..end as u32,
                 kind: self.region_kind,
             });
@@ -573,7 +573,7 @@ impl<'a> Scanner<'a> {
     }
 
     /// Closes the region that was open at EOF and reports the scan flags.
-    fn finish(mut self) -> (Vec<u32>, Vec<u32>, Vec<OpaqueRegion>, MarkupFlags) {
+    fn finish(mut self) -> (Vec<u32>, Vec<u32>, Vec<Region>, ScanFlags) {
         // `</script` without a `>` is raw text, not a tag.
         if let Some(pending) = self.pending_end.take() {
             self.tag_open.truncate(pending.tag_open_len);
@@ -583,12 +583,12 @@ impl<'a> Scanner<'a> {
             self.state = State::Raw;
         }
         let eof = match self.state {
-            State::Data | State::Plaintext => MarkupFlags::empty(),
-            State::Tag { .. } => MarkupFlags::EOF_IN_TAG,
-            State::Comment => MarkupFlags::EOF_IN_COMMENT,
-            State::Bogus => MarkupFlags::EOF_IN_DOCTYPE,
-            State::Cdata => MarkupFlags::EOF_IN_CDATA,
-            State::Raw => MarkupFlags::EOF_IN_RAW_TEXT,
+            State::Data | State::Plaintext => ScanFlags::empty(),
+            State::Tag { .. } => ScanFlags::EOF_IN_TAG,
+            State::Comment => ScanFlags::EOF_IN_COMMENT,
+            State::Bogus => ScanFlags::EOF_IN_DOCTYPE,
+            State::Cdata => ScanFlags::EOF_IN_CDATA,
+            State::Raw => ScanFlags::EOF_IN_RAW_TEXT,
         };
         if matches!(
             self.state,
@@ -646,7 +646,7 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    fn index(input: &str) -> MarkupIndex {
+    fn index(input: &str) -> ScanOutput {
         scan(input.as_bytes()).unwrap()
     }
 
@@ -689,7 +689,7 @@ mod tests {
         let idx = index("<html><body><p>hi</p></body></html>");
         assert_eq!(idx.tag_open, vec![0, 6, 12, 17, 21, 28]);
         assert_eq!(idx.tag_close, vec![5, 11, 14, 20, 27, 34]);
-        assert!(!idx.flags.contains(MarkupFlags::UNBALANCED_TAG));
+        assert!(!idx.flags.contains(ScanFlags::UNBALANCED_TAG));
         assert_eq!(idx.text_runs, vec![15..17]);
     }
 
@@ -713,7 +713,7 @@ mod tests {
             "{:?}",
             idx.opaque_regions
         );
-        assert!(idx.flags.contains(MarkupFlags::EOF_IN_RAW_TEXT));
+        assert!(idx.flags.contains(ScanFlags::EOF_IN_RAW_TEXT));
 
         // The same end tag with a `>` closes the element.
         let idx = index("<script>x</script >");
@@ -727,7 +727,7 @@ mod tests {
         for input in ["a<!-->b", "a<!--->b", "a<!-- x --!>b"] {
             let idx = index(input);
             assert_eq!(idx.opaque_regions.len(), 1, "{input}: {idx:?}");
-            assert!(!idx.flags.contains(MarkupFlags::EOF_IN_COMMENT), "{input}");
+            assert!(!idx.flags.contains(ScanFlags::EOF_IN_COMMENT), "{input}");
             let last = input.len() as u32 - 1;
             assert_eq!(
                 idx.text_runs,
@@ -758,7 +758,7 @@ mod tests {
         assert_eq!(idx.tag_open, vec![0, 27]);
         assert_eq!(idx.tag_close, vec![25, 30]);
         assert_eq!(idx.text_runs, vec![26..27]);
-        assert!(!idx.flags.contains(MarkupFlags::UNBALANCED_TAG));
+        assert!(!idx.flags.contains(ScanFlags::UNBALANCED_TAG));
     }
 
     #[test]
@@ -769,7 +769,7 @@ mod tests {
         let idx = index(&input);
         assert_eq!(idx.tag_open.len(), 4, "{idx:?}");
         assert_eq!(idx.tag_close.len(), 4, "{idx:?}");
-        assert!(!idx.flags.contains(MarkupFlags::UNBALANCED_TAG), "{idx:?}");
+        assert!(!idx.flags.contains(ScanFlags::UNBALANCED_TAG), "{idx:?}");
         assert_eq!(idx.text_runs, vec![19..24, 49..54]);
     }
 
@@ -790,14 +790,14 @@ mod tests {
         input.push_str(r#"<div title="a > b">text</div>"#);
         let idx = index(&input);
         assert_eq!(idx.tag_open.len(), 2, "{idx:?}");
-        assert!(!idx.flags.contains(MarkupFlags::UNBALANCED_TAG), "{idx:?}");
+        assert!(!idx.flags.contains(ScanFlags::UNBALANCED_TAG), "{idx:?}");
     }
 
     #[test]
     fn unterminated_tag_is_flagged() {
         let idx = index("<div class=x");
-        assert!(idx.flags.contains(MarkupFlags::EOF_IN_TAG));
-        assert!(idx.flags.contains(MarkupFlags::UNBALANCED_TAG));
+        assert!(idx.flags.contains(ScanFlags::EOF_IN_TAG));
+        assert!(idx.flags.contains(ScanFlags::UNBALANCED_TAG));
     }
 
     #[test]
@@ -848,8 +848,8 @@ mod tests {
     struct Reference {
         tag_open: Vec<u32>,
         tag_close: Vec<u32>,
-        regions: Vec<OpaqueRegion>,
-        flags: MarkupFlags,
+        regions: Vec<Region>,
+        flags: ScanFlags,
     }
 
     /// Raw text element names, written independently of `region.rs`.
@@ -915,7 +915,7 @@ mod tests {
                     } else if input[i..].starts_with(b"<![CDATA[") {
                         region_start = i;
                         region_kind = RegionKind::Cdata;
-                        out.flags |= MarkupFlags::NEEDS_FALLBACK;
+                        out.flags |= ScanFlags::NEEDS_FALLBACK;
                         state = S::Cdata;
                         i += 9;
                     } else if next == b'!' {
@@ -974,7 +974,7 @@ mod tests {
                             name.to_ascii_lowercase().as_slice(),
                             b"svg" | b"math" | b"template"
                         ) {
-                            out.flags |= MarkupFlags::NEEDS_FALLBACK;
+                            out.flags |= ScanFlags::NEEDS_FALLBACK;
                         }
                         if is_rawtext_name_ref(name) {
                             raw_name = name;
@@ -999,7 +999,7 @@ mod tests {
                         i += 1;
                         if let Some((tag_start, content_start, kind, _)) = pending.take() {
                             if content_start < tag_start {
-                                out.regions.push(OpaqueRegion {
+                                out.regions.push(Region {
                                     span: content_start as u32..tag_start as u32,
                                     kind,
                                 });
@@ -1033,7 +1033,7 @@ mod tests {
                         && ((i >= 2 && input[i - 2..i] == *b"--")
                             || (i >= 3 && input[i - 3..i] == *b"--!"))
                     {
-                        out.regions.push(OpaqueRegion {
+                        out.regions.push(Region {
                             span: region_start as u32..(i + 1) as u32,
                             kind: region_kind,
                         });
@@ -1043,7 +1043,7 @@ mod tests {
                 }
                 S::Bogus => {
                     if b == b'>' {
-                        out.regions.push(OpaqueRegion {
+                        out.regions.push(Region {
                             span: region_start as u32..(i + 1) as u32,
                             kind: region_kind,
                         });
@@ -1053,7 +1053,7 @@ mod tests {
                 }
                 S::Cdata => {
                     if b == b'>' && i >= 2 && input[i - 2..i] == *b"]]" {
-                        out.regions.push(OpaqueRegion {
+                        out.regions.push(Region {
                             span: region_start as u32..(i + 1) as u32,
                             kind: region_kind,
                         });
@@ -1093,12 +1093,12 @@ mod tests {
             state = S::Raw;
         }
         let eof = match state {
-            S::Data | S::Plaintext => MarkupFlags::empty(),
-            S::Tag => MarkupFlags::EOF_IN_TAG,
-            S::Comment => MarkupFlags::EOF_IN_COMMENT,
-            S::Bogus => MarkupFlags::EOF_IN_DOCTYPE,
-            S::Cdata => MarkupFlags::EOF_IN_CDATA,
-            S::Raw => MarkupFlags::EOF_IN_RAW_TEXT,
+            S::Data | S::Plaintext => ScanFlags::empty(),
+            S::Tag => ScanFlags::EOF_IN_TAG,
+            S::Comment => ScanFlags::EOF_IN_COMMENT,
+            S::Bogus => ScanFlags::EOF_IN_DOCTYPE,
+            S::Cdata => ScanFlags::EOF_IN_CDATA,
+            S::Raw => ScanFlags::EOF_IN_RAW_TEXT,
         };
         out.flags |= eof;
         if matches!(
@@ -1106,13 +1106,13 @@ mod tests {
             S::Comment | S::Bogus | S::Cdata | S::Raw | S::Plaintext
         ) && region_start < input.len()
         {
-            out.regions.push(OpaqueRegion {
+            out.regions.push(Region {
                 span: region_start as u32..input.len() as u32,
                 kind: region_kind,
             });
         }
         if !tags_are_alternating(&out.tag_open, &out.tag_close) {
-            out.flags |= MarkupFlags::UNBALANCED_TAG;
+            out.flags |= ScanFlags::UNBALANCED_TAG;
         }
         out
     }

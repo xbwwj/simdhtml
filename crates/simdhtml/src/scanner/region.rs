@@ -29,7 +29,7 @@ impl RegionKind {
 
 /// A masked byte range plus its semantic kind.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OpaqueRegion {
+pub struct Region {
     pub span: Range<u32>,
     pub kind: RegionKind,
 }

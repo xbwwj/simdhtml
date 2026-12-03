@@ -1,14 +1,14 @@
 use std::ops::Range;
 
-use super::MarkupIndex;
-use super::region::OpaqueRegion;
+use super::ScanOutput;
+use super::region::Region;
 
 /// A text run between tags.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct TextRun {
+pub(crate) struct TextSpan {
     pub span: Range<u32>,
     /// Content of a raw text element: character references are not decoded.
-    pub raw_text: bool,
+    pub decode_character_references: bool,
 }
 
 /// Iterator over the tag spans implied by `tag_open` / `tag_close`, paired in
@@ -54,7 +54,7 @@ pub(super) fn build_text_runs(
     input_len: usize,
     starts: &[u32],
     ends: &[u32],
-    raw_spans: &[OpaqueRegion],
+    raw_spans: &[Region],
 ) -> Vec<Range<u32>> {
     let input_len = input_len as u32;
     let mut tags = TagSpans {
@@ -114,13 +114,13 @@ pub(super) fn build_text_runs(
 /// Tree construction consumes text runs directly in source order; nothing
 /// materializes a `Vec<TextRun>`.
 pub(crate) struct TextRuns<'a> {
-    index: &'a MarkupIndex,
+    index: &'a ScanOutput,
     next: usize,
     raw_cursor: usize,
 }
 
 impl<'a> TextRuns<'a> {
-    pub(crate) fn new(index: &'a MarkupIndex) -> Self {
+    pub(crate) fn new(index: &'a ScanOutput) -> Self {
         Self {
             index,
             next: 0,
@@ -130,7 +130,7 @@ impl<'a> TextRuns<'a> {
 }
 
 impl Iterator for TextRuns<'_> {
-    type Item = TextRun;
+    type Item = TextSpan;
 
     fn next(&mut self) -> Option<Self::Item> {
         let run = self.index.text_runs.get(self.next)?.clone();
@@ -146,9 +146,9 @@ impl Iterator for TextRuns<'_> {
             && !self.index.opaque_regions[self.raw_cursor]
                 .kind
                 .decodes_character_references();
-        Some(TextRun {
+        Some(TextSpan {
             span: run,
-            raw_text,
+            decode_character_references: raw_text,
         })
     }
 }
@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn simple_run_after_tag() {
         let input = r#"<div class="a b" id=x disabled data-q='v'>hi</div>"#;
-        let index = crate::markup::scan(input.as_bytes()).unwrap();
+        let index = crate::scanner::scan(input.as_bytes()).unwrap();
         let texts: Vec<_> = TextRuns::new(&index).collect();
         assert_eq!(texts.len(), 1);
         assert_eq!(texts[0].span, 42..44);
@@ -169,9 +169,9 @@ mod tests {
     #[test]
     fn rawtext_runs_are_marked_raw() {
         let input = "<script>a &amp; <b></script><p>x</p>";
-        let index = crate::markup::scan(input.as_bytes()).unwrap();
+        let index = crate::scanner::scan(input.as_bytes()).unwrap();
         let texts: Vec<_> = TextRuns::new(&index).collect();
-        assert!(texts[0].raw_text);
-        assert!(!texts[1].raw_text);
+        assert!(texts[0].decode_character_references);
+        assert!(!texts[1].decode_character_references);
     }
 }
