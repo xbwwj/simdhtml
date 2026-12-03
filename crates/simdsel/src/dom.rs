@@ -1,3 +1,7 @@
+//! DOM access helpers for selector evaluation.
+//!
+//! Provides attribute lookup, text extraction, and access to original HTML.
+
 use std::borrow::Cow;
 use std::ops::Range;
 

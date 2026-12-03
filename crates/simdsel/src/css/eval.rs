@@ -448,7 +448,7 @@ impl<'a> Eval<'a> {
             &mut mask,
         );
         for &(_, node) in self.doc.extra_tag_elements() {
-            if crate::access::find_attr_bytes(self.doc, node, name.as_bytes()).is_some() {
+            if crate::dom::find_attr_bytes(self.doc, node, name.as_bytes()).is_some() {
                 mask.insert(node as usize);
             }
         }
@@ -557,12 +557,12 @@ impl<'a> Eval<'a> {
         }
 
         if let Some(id_value) = &compound.id {
-            let Some(attr) = crate::access::find_attr(self.doc, id, "id") else {
+            let Some(attr) = crate::dom::find_attr(self.doc, id, "id") else {
                 return false;
             };
-            let raw = crate::access::attr_value_raw(self.doc, attr);
+            let raw = crate::dom::attr_value_raw(self.doc, attr);
             if raw.contains(&b'&') {
-                if crate::access::attr_value(self.doc, attr).as_ref() != id_value.as_str() {
+                if crate::dom::attr_value(self.doc, attr).as_ref() != id_value.as_str() {
                     return false;
                 }
             } else if raw != id_value.as_bytes() {
@@ -571,13 +571,13 @@ impl<'a> Eval<'a> {
         }
 
         if !compound.classes.is_empty() {
-            let Some(attr) = crate::access::find_attr(self.doc, id, "class") else {
+            let Some(attr) = crate::dom::find_attr(self.doc, id, "class") else {
                 return false;
             };
-            let raw = crate::access::attr_value_raw(self.doc, attr);
+            let raw = crate::dom::attr_value_raw(self.doc, attr);
             if raw.contains(&b'&') {
                 // Rare: a class value with character references.
-                let value = crate::access::attr_value(self.doc, attr);
+                let value = crate::dom::attr_value(self.doc, attr);
                 for class in &compound.classes {
                     if !value.split_ascii_whitespace().any(|c| c == class) {
                         return false;
@@ -614,7 +614,7 @@ impl<'a> Eval<'a> {
     }
 
     fn has_attr(&self, id: u32, name: &str) -> bool {
-        crate::access::find_attr(self.doc, id, name).is_some()
+        crate::dom::find_attr(self.doc, id, name).is_some()
     }
 
     /// `:link`: `a`, `area` or `link` carrying an `href`.
@@ -677,9 +677,9 @@ impl<'a> Eval<'a> {
         while current != NONE {
             let node = self.doc.node(current);
             if node.is_element()
-                && let Some(attr) = crate::access::find_attr(self.doc, current, "lang")
+                && let Some(attr) = crate::dom::find_attr(self.doc, current, "lang")
             {
-                let actual = crate::access::attr_value(self.doc, attr);
+                let actual = crate::dom::attr_value(self.doc, attr);
                 let actual = actual.trim().to_ascii_lowercase();
                 return actual == value
                     || (actual.len() > value.len()
@@ -1065,7 +1065,7 @@ impl<'a> Eval<'a> {
                 }
             }
             PseudoElement::Attr(name) => {
-                if let Some(attr) = crate::access::find_attr(self.doc, record.node, name) {
+                if let Some(attr) = crate::dom::find_attr(self.doc, record.node, name) {
                     let start = self.doc.attrs.value_start[attr as usize];
                     let span = start..start + self.doc.attrs.value_len[attr as usize];
                     out.push(MatchRecord {
@@ -1141,7 +1141,7 @@ pub(crate) fn common_pseudo(selector: &SelectorList) -> Option<PseudoElement> {
 
 #[inline]
 fn matches_attr(doc: &Document<'_>, node: u32, pred: &AttrPred) -> bool {
-    let Some(attr) = crate::access::find_attr(doc, node, &pred.name) else {
+    let Some(attr) = crate::dom::find_attr(doc, node, &pred.name) else {
         // `[a!=v]` is cssselect's `not(@a) or @a != v`: a missing attribute
         // matches unless the expected value is empty.
         return pred.op == AttrOp::NotEquals
@@ -1152,12 +1152,12 @@ fn matches_attr(doc: &Document<'_>, node: u32, pred: &AttrPred) -> bool {
     if pred.op == AttrOp::Exists {
         return true;
     }
-    let raw = crate::access::attr_value_raw(doc, attr);
+    let raw = crate::dom::attr_value_raw(doc, attr);
     if !raw.contains(&b'&') {
         let value = std::str::from_utf8(raw).expect("Document input is valid UTF-8");
         return matches_attr_value(value, pred);
     }
-    let value = crate::access::attr_value(doc, attr);
+    let value = crate::dom::attr_value(doc, attr);
     matches_attr_value(value.as_ref(), pred)
 }
 

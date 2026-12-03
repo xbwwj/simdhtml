@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document as RawDocument, NONE, ROOT};
 
-use crate::access;
+use crate::dom;
 use crate::css::ast::SelectorList;
 use crate::css::cache::QueryCache;
 use crate::css::select::{select_as_within_cache, select_within_cache};
@@ -393,8 +393,8 @@ impl<'a> Node<'a> {
         if self.node.kind() != RefKind::Element {
             return None;
         }
-        let attr = access::find_attr(self.doc.raw(), self.node.node_id(), name)?;
-        Some(access::attr_value(self.doc.raw(), attr))
+        let attr = dom::find_attr(self.doc.raw(), self.node.node_id(), name)?;
+        Some(dom::attr_value(self.doc.raw(), attr))
     }
 
     /// The node's own text: text nodes and attributes return their value;
@@ -482,7 +482,7 @@ fn node_ref_of(raw: &RawDocument<'_>, id: u32) -> NodeRef {
 fn node_value<'a>(raw: &'a RawDocument<'_>, node: NodeRef) -> Cow<'a, str> {
     match node.kind() {
         RefKind::Element => Cow::Borrowed(
-            std::str::from_utf8(access::outer_html(raw, node.node_id()))
+            std::str::from_utf8(dom::outer_html(raw, node.node_id()))
                 .expect("Document input is valid UTF-8"),
         ),
         RefKind::Text | RefKind::Attribute | RefKind::Document => node.string_value(raw),
@@ -500,7 +500,7 @@ fn text_content(doc: &Document<'_>, node: u32) -> String {
     let raw = doc.raw();
     let mutation = doc.mutation();
     if !mutation.is_active() {
-        return access::text_content(raw, node);
+        return dom::text_content(raw, node);
     }
     let current = raw.node(node);
     if current.is_text() {
@@ -574,8 +574,8 @@ fn node_html(doc: &Document<'_>, node: NodeRef) -> String {
 fn node_attrib(raw: &RawDocument<'_>, id: u32) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut seen: Vec<String> = Vec::new();
-    for attr in access::attr_range(raw, id) {
-        let name = access::attr_name(raw, attr);
+    for attr in dom::attr_range(raw, id) {
+        let name = dom::attr_name(raw, attr);
         if seen
             .iter()
             .any(|s| s.eq_ignore_ascii_case(std::str::from_utf8(name).unwrap_or("")))
@@ -584,7 +584,7 @@ fn node_attrib(raw: &RawDocument<'_>, id: u32) -> Vec<(String, String)> {
         }
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
         seen.push(name.clone());
-        out.push((name, access::attr_value(raw, attr).into_owned()));
+        out.push((name, dom::attr_value(raw, attr).into_owned()));
     }
     out
 }

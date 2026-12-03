@@ -95,11 +95,11 @@ impl Projection for Texts {
             .records_for(selector, &mask)
             .into_iter()
             .map(|record| match record.kind {
-                MatchKind::Element => Cow::Owned(crate::access::text_content(doc, record.node)),
+                MatchKind::Element => Cow::Owned(crate::dom::text_content(doc, record.node)),
                 MatchKind::Text => doc.text(record.node),
                 MatchKind::Attr => {
                     let attr = record.attr.expect("attr record");
-                    crate::access::attr_value(doc, attr)
+                    crate::dom::attr_value(doc, attr)
                 }
             })
             .collect())
