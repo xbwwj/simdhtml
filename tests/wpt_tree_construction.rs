@@ -657,7 +657,7 @@ const MIN_PASS: usize = 1691;
 #[test]
 #[ignore = "needs corpus/wpt"]
 fn wpt_tree_construction() {
-    let Some(root) = corpus::wpt_resources() else {
+    let Some(root) = corpus::paths::wpt_resources() else {
         panic!("corpus/wpt missing; run `cargo xtask data`");
     };
     let mut files: Vec<_> = fs::read_dir(&root)

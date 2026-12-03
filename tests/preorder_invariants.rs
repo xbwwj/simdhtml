@@ -15,7 +15,8 @@ use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document, NONE};
 use simdhtml::parse::{ParseOptions, RepairMode};
 
-use corpus::{Dataset, SamplePolicy};
+use corpus::Dataset;
+use corpus::sample::SamplePolicy;
 
 fn policy() -> SamplePolicy {
     if cfg!(feature = "quick") {

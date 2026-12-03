@@ -7,20 +7,17 @@
 //! with [`Corpus::read_into`] so a 15 GiB corpus never has to be resident.
 
 mod cc;
-pub mod fetch;
 mod http;
-pub mod paths;
-mod sample;
 mod swde;
 
-pub use paths::{
-    cc_html_dir, cc_manifest, corpus_dir, selectors_dir, swde_html_dir, swde_source_dir, warc_dir,
-    wpt_resources,
-};
-pub use sample::{SamplePolicy, hash, select};
+pub mod fetch;
+pub mod paths;
+pub mod sample;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use crate::sample::SamplePolicy;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Dataset {

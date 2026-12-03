@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::{Corpus, Doc, SamplePolicy, hash, parse_selectors, paths, select};
+use crate::sample::{SamplePolicy, hash, select};
+use crate::{Corpus, Doc, parse_selectors, paths};
 
 const VERTICALS: [&str; 8] = [
     "auto",

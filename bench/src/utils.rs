@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::Parser;
-use corpus::{Corpus, CorpusInfo, Dataset, Doc, SamplePolicy};
+use corpus::sample::SamplePolicy;
+use corpus::{Corpus, CorpusInfo, Dataset, Doc};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use serde_json::{Map, Value, json};
 
@@ -379,7 +380,7 @@ pub fn bench_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
         return PathBuf::from(dir).join("bench");
     }
-    corpus::corpus_dir()
+    corpus::paths::corpus_dir()
         .parent()
         .expect("workspace root")
         .join("target/bench")

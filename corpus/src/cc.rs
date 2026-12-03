@@ -6,7 +6,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{Corpus, Doc, SamplePolicy, hash, paths, read_selector_sets, select};
+use crate::sample::{SamplePolicy, hash, select};
+use crate::{Corpus, Doc, paths, read_selector_sets};
 
 #[derive(Deserialize)]
 struct Manifest {
