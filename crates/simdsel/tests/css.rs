@@ -290,6 +290,8 @@ fn dropped_nodes_are_invisible_to_css_and_xpath() {
 
     assert_eq!(doc.css(".item").unwrap().len(), 1);
     assert_eq!(doc.css_count(".item").unwrap(), 1);
+    assert_eq!(doc.css_count(".item .link::text").unwrap(), 1);
+    assert_eq!(dropped.css_count(".link").unwrap(), 1);
     assert_eq!(doc.xpath("//div").unwrap().len(), 1);
     assert_eq!(
         doc.css(".item").unwrap().xpath(".//a/@href").unwrap().get(),

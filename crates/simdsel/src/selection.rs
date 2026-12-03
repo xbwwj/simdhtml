@@ -230,9 +230,6 @@ impl<'a> Selection<'a> {
 
     /// Count CSS matches without materializing records.
     pub fn css_count(&self, query: &str) -> Result<usize> {
-        if self.doc.mutation().is_active() {
-            return Ok(<Self as crate::select::Select>::css(self, query)?.len());
-        }
         self.css_as::<Count>(query)
     }
 
@@ -414,9 +411,6 @@ impl<'a> Node<'a> {
 
     /// Count CSS matches inside this node without materializing records.
     pub fn css_count(&self, query: &str) -> Result<usize> {
-        if self.doc.mutation().is_active() {
-            return Ok(<Self as crate::select::Select>::css(self, query)?.len());
-        }
         self.css_as::<Count>(query)
     }
 

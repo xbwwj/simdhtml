@@ -207,13 +207,8 @@ impl<'a> Document<'a> {
         project::<P>(self, &parsed, &[ROOT])
     }
 
-    /// Returns the number of nodes matching a CSS selector.
-    ///
-    /// Avoids materializing selection records when the document has not been mutated.
+    /// Counts the nodes matching a CSS selector without materializing records.
     pub fn css_count(&self, query: &str) -> Result<usize> {
-        if self.mutation().is_active() {
-            return Ok(crate::select::Select::css(self, query)?.len());
-        }
         self.css_as::<Count>(query)
     }
 
