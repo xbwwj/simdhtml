@@ -1,61 +1,59 @@
+//! Integration tests for the public CSS selection API.
+//!
+//! Covers selector matching and result extraction through `Document` and
+//! `Selection`. Compatibility with Parsel is tested in the Python suite;
+//! selector-engine internals are tested alongside their implementation.
+
+use simdhtml::parse::{ParseOptions, RepairMode};
 use simdsel::prelude::*;
 
-const HTML: &str = r#"\
-<html>
-<head>
-  <title>T</title>
-</head>
-<body>
-<div id="list">
-  <div class="item" data-id="1"><h2 class="title">First &amp; best</h2><a class="link" href="/one">one</a><span class="price">$10</span></div>
-  <div class="item" data-id="2"><h2 class="title">Second</h2><a class="link" href="/two">two</a><span class="price">$20</span></div>
-</div>
-</body></html>"#;
+const HTML: &str = r#"
+<div class="item" data-id="1"><h2 class="title">First &amp; best</h2><a class="link" href="/one">one</a><span class="price">$10</span></div>
+<div class="item" data-id="2"><h2 class="title">Second</h2><a class="link" href="/two">two</a><span class="price">$20</span></div>
+"#;
 
-fn root(input: &str) -> Document<'_> {
-    Document::parse_text(input).expect("valid HTML")
+/// Parses HTML using the default fast parsing mode.
+fn parse_fast(html: &str) -> Document<'_> {
+    Document::parse_text(html).expect("valid HTML")
+}
+
+/// Parses HTML with browser-style tree repair enabled.
+fn parse_spec(html: &str) -> Document<'_> {
+    Document::parse_with(
+        html.as_bytes(),
+        ParseOptions {
+            repair: RepairMode::Spec,
+            ..Default::default()
+        },
+    )
+    .expect("valid HTML")
+}
+
+/// Returns the number of elements matching a CSS selector.
+fn count(html: &str, query: &str) -> usize {
+    parse_spec(html).css(query).unwrap().len()
 }
 
 #[test]
-fn css_root() {
-    let root = root(HTML);
+fn document_queries() {
+    let doc = parse_fast(HTML);
 
-    assert_eq!(root.css(".item").unwrap().len(), 2);
+    assert_eq!(doc.css(".item").unwrap().len(), 2);
     assert_eq!(
-        root.css(".item .title::text").unwrap().getall(),
-        vec!["First & best", "Second"]
-    );
-    assert_eq!(
-        root.css(".item a.link::attr(href)").unwrap().getall(),
-        vec!["/one", "/two"]
-    );
-    assert_eq!(
-        root.css("[data-id='2'] .price::text").unwrap().get(),
+        doc.css("[data-id='2'] .price::text").unwrap().get(),
         Some("$20".into())
     );
     assert_eq!(
-        root.css(".item:nth-child(2) .title::text").unwrap().get(),
+        doc.css(".item:nth-child(2) .title::text").unwrap().get(),
         Some("Second".into())
     );
+    assert_eq!(doc.css(".missing").unwrap().get(), None);
 }
 
 #[test]
-fn css_attr_not_equals() {
-    // `[a!=v]` is `not(@a) or @a != v`, so a missing attribute matches too.
-    let root = root(HTML);
-    let hits = root.css("[data-id!='1']").unwrap();
-    let html = hits.getall();
-    assert!(html.iter().any(|html| html.contains("data-id=\"2\"")));
-    assert!(html.iter().any(|html| html.contains("<title>T</title>")));
-    // An empty expected value keeps requiring the attribute, as in cssselect.
-    assert_eq!(root.css("[data-id!='']").unwrap().len(), 2);
-}
-
-#[test]
-fn css_chained() {
-    let root = root(HTML);
-
-    let items = root.css(".item").unwrap();
+fn selection_queries() {
+    let doc = parse_fast(HTML);
+    let items = doc.css(".item").unwrap();
 
     assert_eq!(items.len(), 2);
     assert_eq!(
@@ -66,73 +64,19 @@ fn css_chained() {
         items.css("a::attr(href)").unwrap().getall(),
         vec!["/one", "/two"]
     );
-}
 
-#[test]
-fn missing_attrs() {
-    let root = root(HTML);
+    assert_eq!(items.text(), Some("First & bestone$10".into()));
 
-    let item = root.css(".item").unwrap();
-    assert_eq!(item.text(), Some("First & bestone$10".into()));
-
-    let attrs = item.attrib().unwrap();
+    let attrs = items.attrib().unwrap();
     assert!(attrs.iter().any(|(k, v)| k == "data-id" && v == "1"));
-    assert_eq!(root.css(".missing").unwrap().get(), None);
+
+    let scoped = items.css(":scope > .title").unwrap();
+    assert_eq!(scoped.len(), 2);
 }
 
 #[test]
-fn projection_gat_modes() {
-    let root = root(HTML);
-
-    assert_eq!(root.css_as::<Count>(".item").unwrap(), 2);
-    assert_eq!(
-        root.css_as::<Texts>(".item .title::text").unwrap(),
-        vec!["First & best", "Second"]
-    );
-    assert_eq!(
-        root.css_as::<Html>(".item .title").unwrap()[0],
-        "<h2 class=\"title\">First &amp; best</h2>"
-    );
-    assert_eq!(root.css(".item").unwrap().len(), 2);
-    assert_eq!(root.css_count(".item").unwrap(), 2);
-}
-
-#[test]
-fn selector_owns_its_document() {
-    // Owned bytes: the selector stays valid after the buffer that produced it
-    // is gone, which is what a crawl step needs.
-    fn build(body: Vec<u8>) -> Document<'static> {
-        Document::parse_owned(body).expect("parse")
-    }
-    let owned = build(b"<div class=item><a href=/x>hi</a></div>".to_vec());
-    assert_eq!(
-        owned.css(".item a::attr(href)").unwrap().get(),
-        Some("/x".into())
-    );
-
-    let html = String::from("<p class=x>hi</p>");
-    let doc = Document::parse(html.as_bytes()).expect("parse");
-    assert_eq!(doc.css("p::text").unwrap().get(), Some("hi".into()));
-
-    // `parse` sniffs the encoding, `parse_text` treats the input as UTF-8.
-    let bytes = b"<meta charset=windows-1252><p class=x>caf\xE9</p>";
-    assert_eq!(
-        Document::parse(bytes)
-            .unwrap()
-            .css("p::text")
-            .unwrap()
-            .get(),
-        Some("caf\u{e9}".into())
-    );
-}
-
-#[test]
-fn split_shares_the_document() {
-    let items = Document::parse_text(HTML)
-        .unwrap()
-        .css(".item")
-        .unwrap()
-        .split();
+fn selection_split() {
+    let items = parse_fast(HTML).css(".item").unwrap().split();
 
     assert_eq!(items.len(), 2);
     assert_eq!(
@@ -146,44 +90,8 @@ fn split_shares_the_document() {
 }
 
 #[test]
-fn owned_entries_are_lifetime_free() {
-    // The selectors take the buffer over, so they can outlive the caller that
-    // produced it (this is what a fetch-then-extract function returns).
-    fn fetch_bytes(body: Vec<u8>) -> Document<'static> {
-        Document::parse_owned(body).expect("parse")
-    }
-    fn fetch_text(html: String) -> Document<'static> {
-        Document::parse_text_owned(html).expect("parse")
-    }
-
-    // `parse_owned` sniffs, so a declared legacy charset is honoured.
-    let sniffed = fetch_bytes(b"<meta charset=windows-1252><p class=x>caf\xE9</p>".to_vec());
-    assert_eq!(
-        sniffed.css("p::text").unwrap().get(),
-        Some("caf\u{e9}".into())
-    );
-
-    // `parse_text_owned` takes the text as UTF-8 as it is: the `<meta>` is
-    // document data, not an encoding hint (sniffing valid UTF-8 as
-    // windows-1252 would give "caf\u{c3}\u{a9}").
-    let decoded = fetch_text("<meta charset=windows-1252><p class=x>café</p>".to_string());
-    assert_eq!(decoded.css("p::text").unwrap().get(), Some("café".into()));
-
-    // Options still apply to owned input.
-    let spec = Document::parse_owned_with(
-        b"<p>x".to_vec(),
-        ParseOptions {
-            repair: RepairMode::Spec,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(spec.css("html").unwrap().len(), 1);
-}
-
-#[test]
 fn compiled_selector_and_node_handle() {
-    let doc = Document::parse_text("<div><p>a</p><p>b</p></div>").unwrap();
+    let doc = parse_fast("<div><p>a</p><p>b</p></div>");
     let selector = Selector::parse("p").unwrap();
 
     assert_eq!(selector.select(&doc).unwrap().len(), 2);
@@ -192,4 +100,164 @@ fn compiled_selector_and_node_handle() {
     assert_eq!(first.text(), "a");
     assert_eq!(first.parent().unwrap().name().as_deref(), Some("div"));
     assert_eq!(first.selection().css("b").unwrap().len(), 0);
+}
+
+#[test]
+fn simple_selectors_and_combinators() {
+    let html = "<div><p>x</p><p><span>y</span></p></div>";
+
+    assert_eq!(count(html, "p"), 2);
+    assert_eq!(count(html, "div > p"), 2);
+    assert_eq!(count(html, "p .none"), 0);
+    assert_eq!(count(html, "div span"), 1);
+    assert_eq!(count(html, "p + p"), 1);
+    assert_eq!(count(html, "p ~ p"), 1);
+}
+
+#[test]
+fn attribute_and_class_selectors() {
+    let html = r#"
+        <div>
+            <a id="x" href="/" class="foo bar" data-v="A B"></a>
+            <span class="foo"></span>
+            <span></span>
+        </div>
+    "#;
+
+    assert_eq!(count(html, "a#x"), 1);
+    assert_eq!(count(html, ".foo"), 2);
+    assert_eq!(count(html, ".foo.bar"), 1);
+    assert_eq!(count(html, "[href]"), 1);
+    assert_eq!(count(html, "[href^='/']"), 1);
+    assert_eq!(count(html, "[data-v~='B']"), 1);
+    assert_eq!(count(html, "[data-v='a b' i]"), 1);
+}
+
+#[test]
+fn attribute_not_equals() {
+    let doc = parse_fast(HTML);
+
+    // [a!=v] matches elements where the attribute is absent or differs from v.
+    let hits = doc.css("[data-id!='1']").unwrap();
+    let html = hits.getall();
+
+    assert!(html.iter().any(|html| html.contains("data-id=\"2\"")));
+    assert!(html.iter().any(|html| !html.contains("data-id=")));
+
+    // An empty expected value still requires the attribute to exist.
+    assert_eq!(doc.css("[data-id!='']").unwrap().len(), 2);
+}
+
+#[test]
+fn structural_pseudo_classes() {
+    let html = "<ul><li>1</li><li>2</li><li>3</li></ul>";
+
+    assert_eq!(count(html, "li:first-child"), 1);
+    assert_eq!(count(html, "li:last-child"), 1);
+    assert_eq!(count(html, "li:nth-child(2)"), 1);
+    assert_eq!(count(html, "li:nth-last-child(1)"), 1);
+    assert_eq!(count(html, "li:not(:first-child)"), 2);
+}
+
+#[test]
+fn type_position_pseudo_classes() {
+    let html = "<div><p>a</p><span>x</span><p>b</p><p>c</p></div>";
+
+    assert_eq!(count(html, "p:nth-of-type(2)"), 1);
+    assert_eq!(count(html, "p:last-of-type"), 1);
+    assert_eq!(count(html, "p:nth-last-of-type(2)"), 1);
+    assert_eq!(count(html, "span:nth-child(2)"), 1);
+    assert_eq!(count(html, "p:last-child"), 1);
+    assert_eq!(count(html, "*:nth-of-type(2)"), 1);
+}
+
+#[test]
+fn has_relative_selectors() {
+    let html = r#"
+        <div>
+            <a class="x"></a>
+        </div>
+        <ul>
+            <li>1</li>
+            <li>2</li>
+            <li>3</li>
+        </ul>
+    "#;
+
+    assert_eq!(count(html, "div:has(> a.x)"), 1);
+    assert_eq!(count(html, "li:has(+ li)"), 2);
+}
+
+#[test]
+fn scope_and_contains() {
+    let html = "<div><span class='title'>hello scope</span><p>x</p></div>";
+
+    let doc = parse_spec(html);
+    let boxes = doc.css("div").unwrap();
+
+    let title = boxes.css(":scope > .title").unwrap();
+    assert_eq!(title.len(), 1);
+    assert_eq!(title.text().as_deref(), Some("hello scope"));
+
+    assert_eq!(doc.css("div:contains('hello')").unwrap().len(), 1);
+}
+
+#[test]
+fn projection_modes() {
+    let doc = parse_fast(HTML);
+
+    assert_eq!(doc.css_as::<Count>(".item").unwrap(), 2);
+
+    assert_eq!(
+        doc.css_as::<Texts>(".item .title::text").unwrap(),
+        vec!["First & best", "Second"]
+    );
+
+    assert_eq!(
+        doc.css_as::<Html>(".item .title").unwrap()[0],
+        "<h2 class=\"title\">First &amp; best</h2>"
+    );
+
+    assert_eq!(doc.css(".item").unwrap().len(), 2);
+    assert_eq!(doc.css_count(".item").unwrap(), 2);
+}
+
+#[test]
+fn document_ownership_and_encoding() {
+    fn parse_owned(body: Vec<u8>) -> Document<'static> {
+        Document::parse_owned(body).expect("parse")
+    }
+
+    fn parse_text_owned(html: String) -> Document<'static> {
+        Document::parse_text_owned(html).expect("parse")
+    }
+
+    // Owned bytes remain valid after the input buffer is transferred.
+    let owned = parse_owned(b"<p>hi</p>".to_vec());
+    assert_eq!(owned.css("p::text").unwrap().get(), Some("hi".into()));
+
+    // Borrowed input remains valid for the document lifetime.
+    let html = String::from("<p>hi</p>");
+    let borrowed = Document::parse(html.as_bytes()).expect("parse");
+    assert_eq!(borrowed.css("p::text").unwrap().get(), Some("hi".into()));
+
+    // Byte parsing sniffs the declared encoding.
+    let sniffed = parse_owned(b"<meta charset='windows-1252'><p>caf\xE9</p>".to_vec());
+    assert_eq!(sniffed.css("p::text").unwrap().get(), Some("café".into()));
+
+    // Text parsing treats the input as UTF-8 rather than sniffing its bytes.
+    let decoded = parse_text_owned("<meta charset='windows-1252'><p>café</p>".to_string());
+    assert_eq!(decoded.css("p::text").unwrap().get(), Some("café".into()));
+
+    // Parsing options also apply to owned input.
+    let spec = Document::parse_owned_with(
+        b"<p>x".to_vec(),
+        ParseOptions {
+            repair: RepairMode::Spec,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(spec.css("html").unwrap().len(), 1);
 }
