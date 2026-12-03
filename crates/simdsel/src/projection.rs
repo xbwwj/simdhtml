@@ -1,4 +1,7 @@
-//! Result projections for CSS selectors.
+//! Materializes CSS selector matches into the requested result type.
+//!
+//! A projection determines how matched nodes and values are represented,
+//! independently of selector evaluation.
 
 use std::borrow::Cow;
 
@@ -16,15 +19,23 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// How [`Document::css_as`](crate::Document::css_as) materializes matches.
+/// Defines how [`Document::css_as`](crate::Document::css_as) materializes
+/// the matches produced by a CSS selector.
 ///
-/// This trait is sealed: [`Count`], [`Html`] and [`Texts`] are the projections
-/// a query can be evaluated as.
+/// Projections share selector evaluation but differ in how matches are
+/// converted into results. This trait is sealed; the supported projections
+/// are [`Count`], [`Html`] and [`Texts`].
 pub trait Projection: sealed::Sealed {
-    /// Materialized result type.
+    /// Result type produced by this projection.
+    ///
+    /// The lifetime allows results to borrow from the source document.
     type Output<'a>;
 
-    /// Projects an already-computed match mask.
+    /// Converts the selector's match mask into the projected result.
+    ///
+    /// The mask identifies matched nodes; implementations may resolve
+    /// additional match records when the projection requires element,
+    /// text-node or attribute-level results.
     #[doc(hidden)]
     fn finish<'a>(
         doc: &'a Document<'_>,
@@ -33,7 +44,11 @@ pub trait Projection: sealed::Sealed {
     ) -> Result<Self::Output<'a>>;
 }
 
-/// Count-only projection: no records allocated.
+/// Projection that returns the number of matches.
+///
+/// Uses the match mask directly when possible, avoiding match-record
+/// materialization. Selectors with a common pseudo-class require record
+/// resolution to obtain the correct count.
 pub struct Count;
 
 impl sealed::Sealed for Count {}
@@ -55,7 +70,10 @@ impl Projection for Count {
     }
 }
 
-/// `getall()`-style string projection.
+/// Projection that extracts the HTML representation of each match.
+///
+/// Returns one string per resolved match, using borrowed strings whenever
+/// the extracted content can be represented without allocation.
 pub struct Html;
 
 impl sealed::Sealed for Html {}
@@ -77,7 +95,11 @@ impl Projection for Html {
     }
 }
 
-/// Projection to text content / text nodes / attribute values.
+/// Projection that extracts textual values from each match.
+///
+/// Element matches produce their text content, text-node matches produce
+/// their text directly, and attribute matches produce their attribute value.
+/// Returned strings borrow from the document whenever possible.
 pub struct Texts;
 
 impl sealed::Sealed for Texts {}
