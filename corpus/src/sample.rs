@@ -27,14 +27,6 @@ impl Default for SamplePolicy {
 }
 
 impl SamplePolicy {
-    pub fn active() -> Self {
-        if cfg!(feature = "quick") {
-            Self::quick()
-        } else {
-            Self::default()
-        }
-    }
-
     pub fn quick() -> Self {
         Self {
             limit: 10_000,

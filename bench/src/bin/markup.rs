@@ -28,7 +28,7 @@ fn main() {
         if !args.enabled("scan") {
             continue;
         }
-        let report = Report::run(group, &corpus, &args, &mut engines, false);
+        let report = Report::run(group, &corpus, &args, &mut engines, args.verify);
         report.print();
         report.write(&corpus);
     }

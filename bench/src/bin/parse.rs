@@ -46,6 +46,8 @@ fn main() {
         if engines.is_empty() {
             continue;
         }
+        // The two modes build different trees, so their node counts are not
+        // comparable and `--verify` is ignored here.
         let report = Report::run(group, &corpus, &args, &mut engines, false);
         report.print();
         report.write(&corpus);

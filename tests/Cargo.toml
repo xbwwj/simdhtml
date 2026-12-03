@@ -8,7 +8,7 @@ publish = false
 autotests = false
 
 [features]
-quick = ["corpus/quick"]
+quick = []
 
 [[test]]
 name = "preorder_invariants"

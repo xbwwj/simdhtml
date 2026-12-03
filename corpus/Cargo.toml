@@ -6,9 +6,6 @@ license.workspace = true
 description = "Benchmark/test corpora: Common Crawl WARC and SWDE working set"
 publish = false
 
-[features]
-quick = []
-
 [dependencies]
 httparse = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

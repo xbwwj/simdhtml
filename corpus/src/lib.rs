@@ -97,7 +97,7 @@ pub struct Corpus {
 
 impl Corpus {
     pub fn load(dataset: Dataset) -> Result<Self, String> {
-        Self::load_with(dataset, &SamplePolicy::active())
+        Self::load_with(dataset, &SamplePolicy::default())
     }
 
     pub fn load_with(dataset: Dataset, policy: &SamplePolicy) -> Result<Self, String> {

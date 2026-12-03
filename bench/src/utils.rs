@@ -26,24 +26,29 @@ pub struct Args {
     #[arg(long, value_delimiter = ',')]
     pub engines: Option<Vec<String>>,
 
-    /// Verify results against the reference implementation.
+    /// Cross-check each engine's match count against the first engine.
     #[arg(long)]
     pub verify: bool,
 
-    /// Run a quick benchmark (1 repetition, 10,000 documents).
+    /// Run a quick benchmark: one pass over a 10,000 document sample.
     #[arg(long, conflicts_with_all = ["repetitions", "docs"])]
     pub quick: bool,
 }
 
 impl Args {
     pub fn parse() -> Self {
-        <Self as Parser>::parse()
+        let mut args = <Self as Parser>::parse();
+        if args.quick {
+            args.repetitions = 1;
+            args.docs = Some(SamplePolicy::quick().limit);
+        }
+        args
     }
 
     pub fn policy(&self) -> SamplePolicy {
         match self.docs {
             Some(limit) => SamplePolicy::with_limit(limit),
-            None => SamplePolicy::active(),
+            None => SamplePolicy::default(),
         }
     }
 
