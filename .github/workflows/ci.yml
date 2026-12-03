@@ -38,7 +38,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --workspace --exclude simdsel-py --exclude simdhtml-bench
+        run: cargo test --workspace --exclude simdsel-py --exclude bench
       - name: Check the published crate
         if: matrix.os == 'ubuntu-latest'
         run: cargo package -p simdhtml
@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Fetch the tree-construction data
-        run: git submodule update --init --depth 1 data/wpt
+        run: git submodule update --init --depth 1 corpus/wpt
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: WPT conformance

@@ -1,15 +1,15 @@
 //! Benchmark for the lazy parse.
 //!
 //! ```text
-//! cargo run --release -p simdhtml-bench --bin parse
-//! cargo run --release -p simdhtml-bench --bin parse -- --quick
+//! cargo run --release -p bench --bin parse
+//! cargo run --release -p bench --bin parse -- --quick
 //! ```
 
 use simdhtml::document::Document;
 use simdhtml::parse::{ParseOptions, RepairMode};
 
-use simdhtml_bench::utils::{Args, Engine, Report};
-use simdhtml_data::Dataset;
+use bench::utils::{Args, Engine, Report};
+use corpus::Dataset;
 
 fn main() {
     let args = Args::parse();

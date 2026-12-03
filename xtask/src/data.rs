@@ -1,16 +1,16 @@
-//! Trigger corpus fetching; the implementation lives in `simdhtml-data`.
+//! Trigger corpus fetching; the implementation lives in `corpus`.
 
 use anyhow::{Result, anyhow};
 
 pub fn run(clear: bool) -> Result<()> {
     if clear {
-        return step("clear", simdhtml_data::fetch::clear());
+        return step("clear", corpus::fetch::clear());
     }
     // Submodules first: the SWDE archives and the WPT data live there.
-    step("submodules", simdhtml_data::fetch::submodules())?;
-    step("warc", simdhtml_data::fetch::warc())?;
-    step("swde", simdhtml_data::fetch::swde())?;
-    step("prepare", simdhtml_data::fetch::prepare())
+    step("submodules", corpus::fetch::submodules())?;
+    step("warc", corpus::fetch::warc())?;
+    step("swde", corpus::fetch::swde())?;
+    step("prepare", corpus::fetch::prepare())
 }
 
 fn step(name: &str, result: Result<(), String>) -> Result<()> {

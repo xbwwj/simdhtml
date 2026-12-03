@@ -1,5 +1,5 @@
 // The prepared Common Crawl working set: `cargo xtask data` extracts the HTML
-// payloads of the downloaded WARC shards into data/commoncrawl/html and writes
+// payloads of the downloaded WARC shards into corpus/commoncrawl/html and writes
 // the manifest this module reads.
 
 use std::path::Path;

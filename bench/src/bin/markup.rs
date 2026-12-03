@@ -1,13 +1,13 @@
 //! Microbench for the scan stage.
 //!
 //! ```sh
-//! cargo run --release -p simdhtml-bench --bin markup
+//! cargo run --release -p bench --bin markup
 //! ```
 
 use simdhtml::markup::scan;
 
-use simdhtml_bench::utils::{Args, Engine, Report};
-use simdhtml_data::Dataset;
+use bench::utils::{Args, Engine, Report};
+use corpus::Dataset;
 
 fn main() {
     let args = Args::parse();

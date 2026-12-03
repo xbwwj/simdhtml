@@ -56,7 +56,7 @@ def size_bucket(size: int) -> str:
 
 
 def rank(text: str) -> int:
-    """Same ranking as `simdhtml_data::hash`, so both sides sample alike."""
+    """Same ranking as `corpus::hash`, so both sides sample alike."""
     return int.from_bytes(hashlib.sha1(text.encode()).digest()[:8], "little")
 
 

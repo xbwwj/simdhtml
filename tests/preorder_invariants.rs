@@ -14,7 +14,8 @@
 use simdhtml::document::node::NodeKind;
 use simdhtml::document::{Document, NONE};
 use simdhtml::parse::{ParseOptions, RepairMode};
-use simdhtml_data::{Dataset, SamplePolicy};
+
+use corpus::{Dataset, SamplePolicy};
 
 fn policy() -> SamplePolicy {
     if cfg!(feature = "quick") {
@@ -79,10 +80,10 @@ fn check_preorder(doc: &Document<'_>, path: &std::path::Path) {
 }
 
 #[test]
-#[ignore = "needs data/commoncrawl"]
+#[ignore = "needs corpus/commoncrawl"]
 fn corpus_preorder_invariants() {
     let start = std::time::Instant::now();
-    let corpus = simdhtml_data::Corpus::load_with(Dataset::CommonCrawl, &policy())
+    let corpus = corpus::Corpus::load_with(Dataset::CommonCrawl, &policy())
         .unwrap_or_else(|err| panic!("{err}"));
     println!(
         "corpus: {} docs, {:.1} MiB loaded in {:.1}s",

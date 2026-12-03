@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::Parser;
+use corpus::{Corpus, CorpusInfo, Dataset, Doc, SamplePolicy};
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use serde_json::{Map, Value, json};
-use simdhtml_data::{Corpus, CorpusInfo, Dataset, Doc, SamplePolicy};
 
 pub const BOOTSTRAP_ROUNDS: usize = 200;
 
@@ -374,7 +374,7 @@ pub fn bench_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
         return PathBuf::from(dir).join("bench");
     }
-    simdhtml_data::data_dir()
+    corpus::corpus_dir()
         .parent()
         .expect("workspace root")
         .join("target/bench")

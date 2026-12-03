@@ -1,15 +1,15 @@
 //! Benchmark for select.
 //!
 //! ```text
-//! cargo run --release -p simdhtml-bench --bin select
-//! cargo run --release -p simdhtml-bench --bin select -- --quick
+//! cargo run --release -p bench --bin select
+//! cargo run --release -p bench --bin select -- --quick
 //! ```
 
 use simdhtml::document::Document;
 use simdsel::prelude::Document as SelDocument;
 
-use simdhtml_bench::utils::{Args, Engine, Report};
-use simdhtml_data::Dataset;
+use bench::utils::{Args, Engine, Report};
+use corpus::Dataset;
 
 fn main() {
     let args = Args::parse();

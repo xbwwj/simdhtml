@@ -1,6 +1,6 @@
 // Download and derive the corpus inputs.
 //
-// Fetching lives here because this crate owns the layout of `data/`;
+// Fetching lives here because this crate owns the layout of `corpus/`;
 // `cargo xtask data` decides when to run each step.
 
 use std::collections::BTreeMap;
@@ -84,7 +84,7 @@ struct SwdeEntry {
 
 /// Initializes the data submodules (SWDE sources and WPT).
 pub fn submodules() -> Result<(), String> {
-    if paths::swde_source_dir().is_dir() && paths::data_dir().join("wpt").is_dir() {
+    if paths::swde_source_dir().is_dir() && paths::corpus_dir().join("wpt").is_dir() {
         println!("submodules: present");
         return Ok(());
     }
@@ -96,8 +96,8 @@ pub fn submodules() -> Result<(), String> {
                 "--init",
                 "--depth",
                 "1",
-                "data/swde/source",
-                "data/wpt",
+                "corpus/swde/source",
+                "corpus/wpt",
             ])
             .current_dir(paths::workspace_root()),
     )
@@ -146,7 +146,7 @@ fn warc_url(name: &str) -> String {
 }
 
 /// Extracts every accepted HTML payload of the shards into
-/// `data/commoncrawl/html/<bucket>/<id>.html` plus a manifest.
+/// `corpus/commoncrawl/html/<bucket>/<id>.html` plus a manifest.
 pub fn prepare() -> Result<(), String> {
     let manifest_path = paths::cc_manifest();
     let html = paths::cc_html_dir();
@@ -281,7 +281,7 @@ fn host_of(url: &str) -> String {
     host.split(':').next().unwrap_or("").to_ascii_lowercase()
 }
 
-/// Extracts every SWDE page into `data/swde/html/<vertical>/<site>/`.
+/// Extracts every SWDE page into `corpus/swde/html/<vertical>/<site>/`.
 pub fn swde() -> Result<(), String> {
     let html = paths::swde_html_dir();
     if html.is_dir() && count_htm(&html)? > 0 {
@@ -311,7 +311,7 @@ pub fn swde() -> Result<(), String> {
         .filter(|entry| entry.size > 0 && entry.size <= MAX_DOC_BYTES)
         .collect();
 
-    let root = paths::data_dir();
+    let root = paths::corpus_dir();
     let tmp = root.join(SWDE_TMP);
     if tmp.exists() {
         fs::remove_dir_all(&tmp).map_err(|err| format!("remove {}: {err}", tmp.display()))?;
@@ -331,8 +331,8 @@ pub fn swde() -> Result<(), String> {
     if html.exists() {
         fs::remove_dir_all(&html).map_err(|err| format!("remove {}: {err}", html.display()))?;
     }
-    fs::create_dir_all(html.parent().expect("data/swde"))
-        .map_err(|err| format!("create data/swde: {err}"))?;
+    fs::create_dir_all(html.parent().expect("corpus/swde"))
+        .map_err(|err| format!("create corpus/swde: {err}"))?;
     fs::rename(&tmp, &html).map_err(|err| format!("rename {}: {err}", tmp.display()))?;
     let _ = fs::remove_file(root.join(SWDE_LIST));
     println!(
@@ -345,7 +345,7 @@ pub fn swde() -> Result<(), String> {
 
 /// Removes the downloaded and derived inputs.
 pub fn clear() -> Result<(), String> {
-    let root = paths::data_dir();
+    let root = paths::corpus_dir();
     for path in ["commoncrawl", "swde/html", SWDE_TMP, SWDE_LIST] {
         let path = root.join(path);
         if path.is_dir() {

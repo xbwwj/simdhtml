@@ -8,7 +8,7 @@ publish = false
 autotests = false
 
 [features]
-quick = ["simdhtml-data/quick"]
+quick = ["corpus/quick"]
 
 [[test]]
 name = "preorder_invariants"
@@ -20,4 +20,4 @@ path = "wpt_tree_construction.rs"
 
 [dependencies]
 simdhtml = { workspace = true }
-simdhtml-data = { workspace = true }
+corpus = { workspace = true }

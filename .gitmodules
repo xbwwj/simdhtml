@@ -1,6 +1,6 @@
 [submodule "wpt"]
-	path = data/wpt
+	path = corpus/wpt
 	url = https://github.com/web-platform-tests/wpt.git
 [submodule "swde"]
-	path = data/swde/source
+	path = corpus/swde/source
 	url = https://github.com/woailaosang/swde.git

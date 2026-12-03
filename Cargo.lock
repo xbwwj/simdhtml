@@ -80,6 +80,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
+name = "bench"
+version = "0.1.1-dev"
+dependencies = [
+ "clap",
+ "corpus",
+ "dom_query",
+ "rand",
+ "scraper",
+ "serde_json",
+ "simdhtml",
+ "simdsel",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -243,6 +257,17 @@ name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+
+[[package]]
+name = "corpus"
+version = "0.1.1-dev"
+dependencies = [
+ "httparse",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "warc",
+]
 
 [[package]]
 name = "cpufeatures"
@@ -1333,36 +1358,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "simdhtml-bench"
-version = "0.1.1-dev"
-dependencies = [
- "clap",
- "dom_query",
- "rand",
- "scraper",
- "serde_json",
- "simdhtml",
- "simdhtml-data",
- "simdsel",
-]
-
-[[package]]
-name = "simdhtml-data"
-version = "0.1.1-dev"
-dependencies = [
- "httparse",
- "serde",
- "serde_json",
- "sha1_smol",
- "warc",
-]
-
-[[package]]
 name = "simdhtml-tests"
 version = "0.1.1-dev"
 dependencies = [
+ "corpus",
  "simdhtml",
- "simdhtml-data",
 ]
 
 [[package]]
@@ -1828,8 +1828,8 @@ version = "0.1.1-dev"
 dependencies = [
  "anyhow",
  "clap",
+ "corpus",
  "serde_json",
- "simdhtml-data",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
-# Data
+# Corpus
 
-Benchmark and conformance corpora. This directory is also the `simdhtml-data`
+Benchmark and conformance corpora. This directory is also the `corpus`
 crate (`src/`).
 
 | Path | Source |

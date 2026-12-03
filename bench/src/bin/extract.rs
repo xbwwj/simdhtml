@@ -1,8 +1,8 @@
 //! Benchmark for the full parse and select.
 //!
 //! ```text
-//! cargo run --release -p simdhtml-bench --bin extract --features external
-//! cargo run --release -p simdhtml-bench --bin extract --features external -- --quick
+//! cargo run --release -p bench --bin extract --features external
+//! cargo run --release -p bench --bin extract --features external -- --quick
 //! ```
 
 use std::collections::HashMap;
@@ -11,8 +11,8 @@ use simdhtml::document::Document;
 use simdhtml::parse::{ParseOptions, RepairMode};
 use simdsel::Document as SelDocument;
 
-use simdhtml_bench::utils::{Args, Engine, Report};
-use simdhtml_data::{Dataset, Doc};
+use bench::utils::{Args, Engine, Report};
+use corpus::{Dataset, Doc};
 
 fn queries_for<'a>(doc: &'a Doc, sets: &'a [(String, Vec<String>)]) -> Vec<&'a str> {
     if doc.queries.is_empty() {
@@ -24,7 +24,7 @@ fn queries_for<'a>(doc: &'a Doc, sets: &'a [(String, Vec<String>)]) -> Vec<&'a s
     }
 }
 
-fn all_queries(corpus: &simdhtml_bench::Corpus) -> Vec<String> {
+fn all_queries(corpus: &bench::Corpus) -> Vec<String> {
     let mut queries: Vec<String> = corpus
         .query_sets
         .iter()
