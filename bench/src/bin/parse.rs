@@ -12,7 +12,7 @@
 use simdhtml::document::Document;
 use simdhtml::parse::{ParseOptions, RepairMode};
 use simdhtml_bench::Dataset;
-use simdhtml_bench::harness::{Args, Engine, Report};
+use simdhtml_bench::utils::{Args, Engine, Report};
 
 fn main() {
     let args = Args::parse();

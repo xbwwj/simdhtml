@@ -10,7 +10,7 @@
 use simdhtml::simd::fallback::{classify as classify_scalar, prefix_xor as prefix_xor_scalar};
 use simdhtml::simd::{classify, instruction_sets, prefix_xor};
 use simdhtml_bench::Dataset;
-use simdhtml_bench::harness::{Args, Engine, Report};
+use simdhtml_bench::utils::{Args, Engine, Report};
 
 fn classify_count(bytes: &[u8], dispatcher: bool) -> usize {
     let mut sum = 0u64;

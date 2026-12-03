@@ -11,7 +11,7 @@
 
 use simdhtml::document::Document;
 use simdhtml_bench::Dataset;
-use simdhtml_bench::harness::{Args, Engine, Report};
+use simdhtml_bench::utils::{Args, Engine, Report};
 use simdsel::prelude::Document as SelDocument;
 
 fn main() {

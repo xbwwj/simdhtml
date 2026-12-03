@@ -1,12 +1,12 @@
-//! Markup scan (`markup::scan`) throughput on the prepared corpora.
+//! Microbench for the scan stage.
 //!
-//! ```text
+//! ```sh
 //! cargo run --release -p simdhtml-bench --bin markup
 //! ```
 
 use simdhtml::markup::scan;
 use simdhtml_bench::Dataset;
-use simdhtml_bench::harness::{Args, Engine, Report};
+use simdhtml_bench::utils::{Args, Engine, Report};
 
 fn main() {
     let args = Args::parse();
