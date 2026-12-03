@@ -1,5 +1,4 @@
 use simdsel::prelude::*;
-use simdsel::{ParseOptions, RepairMode};
 
 const HTML: &str = r#"\
 <html>
