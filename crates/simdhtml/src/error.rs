@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// Fatal parse errors.
+/// Unrecoverable parse errors.
 ///
 /// Recoverable problems are reported per-document in
 /// [`Document::flags`](crate::document::Document::flags) and
